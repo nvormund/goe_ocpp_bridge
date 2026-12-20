@@ -1,0 +1,64 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "go-e OCPP Bridge (Preview)",
+        "description": "Nur-Lese-Vorschau. Fernbefehle werden immer abgelehnt. Nur ein Test-Backend verwenden und niemals zwei Bridges für dieselbe Wallbox starten.",
+        "data": {
+          "host": "HTTP-Adresse der Wallbox",
+          "api_version": "go-e API-Version",
+          "backend_url": "OCPP WebSocket-URL",
+          "charge_point_id": "Charge-Point-ID",
+          "connector_id": "Connector-ID",
+          "basic_auth_user": "Basic-Auth-Benutzername",
+          "basic_auth_password": "Basic-Auth-Passwort",
+          "poll_interval": "Abfrageintervall (Sekunden)",
+          "timeout": "HTTP-Timeout (Sekunden)",
+          "meter_values_mode": "Periodische MeterValues",
+          "meter_values_energy_only": "Nur Energie",
+          "meter_values_integer_wh": "Ganze Wh"
+        }
+      }
+    },
+    "error": {
+      "invalid_config": "Ungültige Adresse oder Zugangsdaten-Konfiguration",
+      "cannot_connect": "go-e API nicht erreichbar"
+    },
+    "abort": {
+      "already_configured": "Bereits eingerichtet"
+    }
+  },
+  "entity": {
+    "sensor": {
+      "power": {
+        "name": "Ladeleistung"
+      },
+      "energy": {
+        "name": "Gesamtenergie"
+      },
+      "session_energy": {
+        "name": "Sitzungsenergie"
+      },
+      "current": {
+        "name": "Gemessener Phasenstrom"
+      },
+      "voltage": {
+        "name": "Spannung"
+      },
+      "status": {
+        "name": "Ladestatus"
+      },
+      "api_version": {
+        "name": "API-Version"
+      }
+    },
+    "binary_sensor": {
+      "ocpp_connected": {
+        "name": "OCPP-Backend-Verbindung"
+      },
+      "charger_connected": {
+        "name": "Wallbox-Verbindung"
+      }
+    }
+  }
+}

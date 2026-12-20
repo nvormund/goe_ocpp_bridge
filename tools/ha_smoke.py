@@ -1,0 +1,85 @@
+"""Run an offline integration lifecycle test against a real HA installation."""
+import asyncio
+import json
+from pathlib import Path
+import tempfile
+import shutil
+from unittest.mock import patch
+import aiohttp
+from aiohttp import web
+import websockets
+from homeassistant.core import HomeAssistant
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.bootstrap import async_from_config_dict
+from homeassistant import loader
+
+async def main():
+    with tempfile.TemporaryDirectory(dir=Path.cwd()) as temp:
+        path=Path(temp)
+        shutil.copytree(Path(__file__).resolve().parents[1]/"custom_components",path/"custom_components",ignore=shutil.ignore_patterns("__pycache__"))
+        (path/"custom_components"/"__init__.py").touch()
+        hass=HomeAssistant(temp)
+        loader.async_setup(hass)
+        hass.config.skip_pip = True
+        with patch("ifaddr.get_adapters", return_value=[]):
+            assert await async_from_config_dict({},hass) is not None
+        await hass.async_start()
+        async def handler(request):
+            return web.json_response({"car":"1","alw":"0","err":"0","eto":123})
+        app=web.Application()
+        app.router.add_get("/status",handler)
+        runner=web.AppRunner(app)
+        await runner.setup()
+        site=web.TCPSite(runner,"127.0.0.1",0)
+        await site.start()
+        host=f"http://127.0.0.1:{site._server.sockets[0].getsockname()[1]}"
+        seen=asyncio.Event()
+        async def backend(ws):
+            async for message in ws:
+                _,mid,action,payload=json.loads(message)
+                response={}
+                if action in ("BootNotification","Heartbeat"):
+                    response["currentTime"]="2026-01-01T00:00:00Z"
+                if action=="BootNotification":
+                    response.update(status="Accepted",interval=1)
+                await ws.send(json.dumps([3,mid,response]))
+                if action=="StatusNotification":
+                    seen.set()
+        session = aiohttp.ClientSession()
+        # Sandbox cannot enumerate network interfaces; use real loopback HTTP
+        # with a test-owned session instead of HA zeroconf resolver.
+        mock = patch("homeassistant.helpers.aiohttp_client.async_get_clientsession",return_value=session)
+        mock.start()
+        try:
+            async with websockets.serve(backend,"127.0.0.1",0,subprotocols=["ocpp1.6"]) as server:
+                url=f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}/test"
+                # Actual config flow creates the config entry, no mocked HA methods.
+                result=await hass.config_entries.flow.async_init("goe_ocpp_bridge",context={"source":"user"})
+                result=await hass.config_entries.flow.async_configure(result["flow_id"],{
+                    "host":host,"api_version":"v1","backend_url":url,"charge_point_id":"test",
+                    "connector_id":1,"poll_interval":5,"timeout":5,"meter_values_mode":"disabled",
+                    "meter_values_energy_only":False,"meter_values_integer_wh":False,
+                })
+                assert result["type"]=="create_entry",result
+                entry=result["result"]
+                assert entry.state==ConfigEntryState.LOADED,entry.state
+                await asyncio.wait_for(seen.wait(),12)
+                await hass.async_block_till_done()
+                print("Entities:",hass.states.async_entity_ids())
+                states=hass.states.async_all()
+                assert any(s.domain=="sensor" and s.state in ("12300","12300.0") for s in states),states
+                assert entry.runtime_data.coordinator.data.connected
+                task=entry.runtime_data.task
+                assert await hass.config_entries.async_unload(entry.entry_id)
+                assert task.done()
+                assert await hass.config_entries.async_setup(entry.entry_id)
+                assert await hass.config_entries.async_unload(entry.entry_id)
+                print("PASS: actual HA config flow, setup, HTTP/OCPP, entities, unload, reload")
+        finally:
+            mock.stop()
+            await session.close()
+            await runner.cleanup()
+            await hass.async_stop(force=True)
+
+if __name__=="__main__":
+    asyncio.run(main())

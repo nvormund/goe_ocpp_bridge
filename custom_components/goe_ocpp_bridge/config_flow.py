@@ -1,0 +1,71 @@
+"""UI setup; no OCPP connection or actuation during configuration."""
+from urllib.parse import urlsplit
+import voluptuous as vol
+from homeassistant import config_entries
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.selector import TextSelector, TextSelectorConfig, TextSelectorType
+from .const import DOMAIN, DEFAULTS
+from .bridge.config import GoeConfig
+from .bridge.goe_client import normalize_host
+from .bridge.probe import probe
+
+def validate_urls(host, backend, username, password):
+    h = urlsplit(normalize_host(host))
+    b = urlsplit(backend.strip())
+    if (h.scheme not in ("http", "https") or not h.hostname or
+            h.username or h.password or h.path not in ("", "/") or h.query or h.fragment):
+        raise ValueError("Invalid host")
+    if (b.scheme not in ("ws", "wss") or not b.hostname or b.username or b.password or b.fragment):
+        raise ValueError("Invalid backend URL")
+    # Accessing port also validates that a supplied port is well-formed.
+    _ = h.port, b.port
+    if (username or password) and (b.scheme != "wss" or not username):
+        raise ValueError("Basic authentication requires wss and a username")
+    return normalize_host(host), backend.strip()
+
+def schema(values):
+    return vol.Schema({
+        vol.Required("host", default=values.get("host", "")): str,
+        vol.Required("api_version", default=values["api_version"]): vol.In(["auto","v1","v2"]),
+        vol.Required("backend_url", default=values.get("backend_url", "wss://")): str,
+        vol.Required("charge_point_id", default=values.get("charge_point_id", "")): vol.All(str, vol.Length(min=1, max=128)),
+        vol.Required("connector_id", default=values["connector_id"]): vol.All(vol.Coerce(int), vol.Range(min=1,max=255)),
+        vol.Optional("basic_auth_user", default=values["basic_auth_user"]): str,
+        vol.Optional("basic_auth_password"): TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD)),
+        vol.Required("poll_interval", default=values["poll_interval"]): vol.All(vol.Coerce(int), vol.Range(min=5,max=3600)),
+        vol.Required("timeout", default=values["timeout"]): vol.All(vol.Coerce(int), vol.Range(min=1,max=60)),
+        vol.Required("meter_values_mode", default=values["meter_values_mode"]): vol.In(["disabled","always"]),
+        vol.Required("meter_values_energy_only", default=values["meter_values_energy_only"]): bool,
+        vol.Required("meter_values_integer_wh", default=values["meter_values_integer_wh"]): bool,
+    })
+
+class GoeOcppConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
+    VERSION = 1
+
+    async def async_step_user(self, user_input=None):
+        errors = {}
+        values = {**DEFAULTS, **(user_input or {})}
+        if user_input is not None:
+            try:
+                host, backend = validate_urls(values["host"],values["backend_url"],values["basic_auth_user"],values["basic_auth_password"])
+                values["host"], values["backend_url"] = host, backend
+                values["charge_point_id"] = values["charge_point_id"].strip()
+                if not values["charge_point_id"]:
+                    raise ValueError("Empty charge point ID")
+            except ValueError:
+                errors["base"] = "invalid_config"
+            else:
+                try:
+                    await probe(GoeConfig(host,values["api_version"],values["timeout"]),async_get_clientsession(self.hass))
+                except ConnectionError:
+                    errors["base"] = "cannot_connect"
+                else:
+                    for entry in self._async_current_entries():
+                        if entry.data.get("host") == host or (
+                            entry.data.get("backend_url"),entry.data.get("charge_point_id")
+                        ) == (backend,values["charge_point_id"]):
+                            return self.async_abort(reason="already_configured")
+                    await self.async_set_unique_id(host)
+                    self._abort_if_unique_id_configured()
+                    return self.async_create_entry(title="go-e OCPP Bridge (" + values["charge_point_id"] + ")",data=values)
+        return self.async_show_form(step_id="user",data_schema=schema(values),errors=errors)

@@ -1,7 +1,7 @@
 {
   "domain": "goe_ocpp_bridge",
   "name": "go-e OCPP Bridge",
-  "after_dependencies": ["frontend"],
+  "after_dependencies": ["frontend", "http", "panel_custom"],
   "categories": ["energy.ev_charging"],
   "codeowners": ["@nvormund"],
   "config_flow": true,

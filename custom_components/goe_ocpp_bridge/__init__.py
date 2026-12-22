@@ -9,6 +9,7 @@ from .archive_service import register
 import logging
 from dataclasses import dataclass
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.helpers import config_validation as cv
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
@@ -18,6 +19,7 @@ from .const import DOMAIN, DEFAULTS, PLATFORMS
 from .storage import HAStateStore
 
 LOGGER = logging.getLogger(__name__)
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 async def async_setup(hass, config):
     register(hass)

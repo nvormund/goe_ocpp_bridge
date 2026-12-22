@@ -133,3 +133,13 @@ async def test_no_enable_without_authorization(timeout):
         assert cp.call.call_args.args[0].reason=="DeAuthorized"
         assert state.active_transaction_id is None
     runtime.control.assert_not_called()
+
+
+def test_coarse_register_must_not_advance_session_or_stop():
+    state = BridgeState(active_transaction_id=1, transaction_start_meter_wh=100000,
+                        transaction_start_session_wh=0, last_meter_wh=100574)
+    cp = GoeOcppChargePoint(live("wss://test", "localhost"), AsyncMock(), None, AsyncMock(), state)
+    for total, session in [(1010,604), (1010,634), (1010,1026), (1020,1598)]:
+        snapshot = parse_v1_status({"car":2,"alw":1,"eto":total,"dws":session*360})
+        assert cp._effective_meter_wh(snapshot) == 100000+session
+        state.last_meter_wh = cp._effective_meter_wh(snapshot)

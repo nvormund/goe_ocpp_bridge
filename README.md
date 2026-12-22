@@ -1,4 +1,4 @@
-# go-e OCPP Bridge 0.3.0
+# go-e OCPP Bridge 0.3.1
 
 Native Home Assistant integration for one go-eCharger per entry and an outbound OCPP 1.6 JSON connection. Derived from [the standalone app](https://github.com/nvormund/go-e_v1_v2_OCPP_bridge_ha_addon) at 4096ef361bbbbdba6b3258dfa973bd9e4f8795bd. The app is separate. This version has loopback coverage. Verify your firmware, metering and backend on a controlled session before relying on live operation. No billing certification.
 

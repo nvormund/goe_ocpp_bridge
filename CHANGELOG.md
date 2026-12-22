@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1
+- Prevent a coarse total register from overriding a valid session delta during a transaction.
+- Add Marketplace brand icon and validation workflows.
+
 ## 0.3.0
 - Rolling 168-hour SQLite archive and one-time migration of retained 0.2.0 frames.
 - Admin get_archive action with time, type, transaction and pagination filters.

@@ -321,7 +321,7 @@ class GoeOcppChargePoint(OcppChargePoint):
             if meter.session_energy_wh < self.state.transaction_start_session_wh:
                 DIAG.debug("Session counter fell below start counter; existing calculation clamps delta to zero")
             return max(self.state.transaction_start_meter_wh + session_delta,
-                       self.state.last_meter_wh or 0, meter.energy_wh or 0)
+                       self.state.last_meter_wh or 0)
         DIAG.debug("Register source: go-e total energy register")
         return meter.energy_wh
 

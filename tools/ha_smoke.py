@@ -71,7 +71,14 @@ async def main():
                 assert entry.runtime_data.coordinator.data.connected
                 switch, = hass.states.async_entity_ids("switch")
                 assert hass.states.get(switch).state=="on"
-                assert entry.runtime_data.bridge.store.records
+                async def archive(**filters):
+                    return await hass.services.async_call("goe_ocpp_bridge","get_archive",
+                        filters,blocking=True,return_response=True)
+                first = await archive(action="BootNotification",limit=1)
+                assert first["matching"] == 2 and first["next_before_id"], first
+                older = await archive(before_id=first["next_before_id"])
+                assert older["records"][0]["action"]=="BootNotification"
+                assert not (await archive(transaction_id=99))["records"]
                 flow=await hass.config_entries.flow.async_init("goe_ocpp_bridge",
                     context={"source":"reconfigure","entry_id":entry.entry_id})
                 values={**entry.data, "backend_url":url.replace("ws:", "wss:"), "allow_remote_start":True,
@@ -97,6 +104,8 @@ async def main():
                 assert await hass.config_entries.async_unload(entry.entry_id)
                 assert task.done()
                 assert await hass.config_entries.async_setup(entry.entry_id)
+                assert (await archive(before_id=first["next_before_id"]))["records"] == older["records"]
+                print("PASS: archive action, filters, cursor and persistence across reload")
                 assert await hass.config_entries.async_unload(entry.entry_id)
                 print("PASS: actual HA config flow, setup, HTTP/OCPP, entities, unload, reload")
         finally:

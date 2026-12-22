@@ -1,0 +1,39 @@
+get_archive:
+  name: OCPP-Archiv abfragen
+  description: Letzte sieben Tage, neueste Nachrichten zuerst. Nur für Administratoren.
+  fields:
+    entry_id:
+      name: Integrationseintrag
+      selector:
+        config_entry:
+          integration: goe_ocpp_bridge
+    start:
+      name: Von (inklusive, ISO 8601 mit Zeitzone)
+      example: "2026-12-22T18:00:00+01:00"
+      selector:
+        text:
+    end:
+      name: Bis (exklusive, ISO 8601 mit Zeitzone)
+      selector:
+        text:
+    action:
+      name: OCPP-Nachrichtentyp einschließlich Antworten
+      example: MeterValues
+      selector:
+        text:
+    transaction_id:
+      name: Transaktionsnummer
+      selector:
+        text:
+    before_id:
+      name: Ältere Einträge ab next_before_id
+      selector:
+        text:
+    limit:
+      name: Anzahl pro Seite
+      default: 100
+      selector:
+        number:
+          min: 1
+          max: 500
+          mode: box

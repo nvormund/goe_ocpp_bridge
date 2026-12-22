@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.0
+- Rolling 168-hour SQLite archive and one-time migration of retained 0.2.0 frames.
+- Admin get_archive action with time, type, transaction and pagination filters.
+- Latest 300 records remain available in diagnostics.
+
 ## 0.2.0
 - Persistent test switch and reconfiguration with separate remote permissions.
 - OCPP start/stop, transaction journal, retry, transaction-only meter values.

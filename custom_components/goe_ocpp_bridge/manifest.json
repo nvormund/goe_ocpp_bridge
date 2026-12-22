@@ -10,5 +10,5 @@
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/nvormund/goe_ocpp_bridge/issues",
   "requirements": ["ocpp==2.1.0", "websockets==16.0"],
-  "version": "0.2.0"
+  "version": "0.3.0"
 }

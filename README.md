@@ -1,11 +1,11 @@
-# go-e OCPP Bridge 0.2.0
+# go-e OCPP Bridge 0.3.0
 
 Native Home Assistant integration for one go-eCharger per entry and an outbound OCPP 1.6 JSON connection. Derived from [the standalone app](https://github.com/nvormund/go-e_v1_v2_OCPP_bridge_ha_addon) at 4096ef361bbbbdba6b3258dfa973bd9e4f8795bd. The app is separate. This version has loopback coverage. Verify your firmware, metering and backend on a controlled session before relying on live operation. No billing certification.
 
 ## Installation and upgrade
 
 1. Stop the old bridge and turn off its automatic startup. Close any outstanding transaction first. Never run two bridges with the same charger or OCPP identity. Back up HA and keep any old archives you need.
-2. Install or update this custom repository as an integration through Marketplace, or copy custom_components/goe_ocpp_bridge to the HA custom_components directory. Restart HA. Existing 0.1.0 entries keep their entities, settings and test mode. No app state or archive is imported.
+2. Install or update this custom repository as an integration through Marketplace, or copy custom_components/goe_ocpp_bridge to the HA custom_components directory. Restart HA. Existing entries keep their entities, settings and test mode. No app state or archive is imported.
 3. For a new entry open Settings → Devices & services → Add integration → go-e OCPP Bridge. Enter the charger HTTP address, API version, full backend WebSocket URL (including the backend's required path and ID), charge point ID and connector number. The ID field does not append to the URL. Use a test endpoint for commissioning.
 4. Check both connection sensors. Test mode sends BootNotification, Heartbeat, StatusNotification and any configured periodic MeterValues to the actual endpoint. It rejects remote commands and never writes to the charger. Polling continues when the backend disconnects.
 5. Under Devices & services → go-e OCPP Bridge → entry menu → Reconfigure, check the production URL, ID and credentials. Use verified wss:// for live operation. Basic auth requires WSS. Leave the password blank only to reuse it for the same endpoint and username. Protect HA backups and network access to the charger.
@@ -17,7 +17,23 @@ Native Home Assistant integration for one go-eCharger per entry and an outbound 
 - API v1 uses alw=1/0. API v2 uses frc=2/1 (forced on/off, not neutral). Check how this interacts with local schedules and existing automations. The bridge checks alw after commands. A failed enable triggers a compensating stop. Only the active transaction ID can be stopped remotely.
 - The journal persists the transaction ID, baseline and pending stop. Reconnection does not automatically re-enable charging. Disconnection of the vehicle or local withdrawal of charging permission closes a tracked transaction. A lost stop reply retries the same stop data. Local charging without a remote start does not create an OCPP transaction.
 - If a start reply is lost, check the backend for an open transaction and close it there if necessary. Only then acknowledge the lock in Reconfigure. Never clear a lock by deleting the entry. If HA was offline, independently check the meter and vehicle identity before relying on the session record.
-- Download diagnostics from the integration entry to see the last 300 redacted OCPP frames and pending operation. The rolling archive is stored locally, flushed after idle periods and on unload. It includes transaction IDs and meter readings. It omits idTags, credentials, raw frames and URLs. Removing the entry deletes its journal and archive. No Ingress interface is needed.
+## Seven-day archive
+
+Each entry stores redacted OCPP frames in a SQLite file in the HA configuration directory. The latest 168 hours are searchable. Older records expire from queries immediately and are purged during normal operation (roughly once per minute or sooner) and at startup. Writes are batched every ten seconds and flushed on normal shutdown, unload or read. Sudden power loss can lose buffered frames. The first upgrade imports the remaining 0.2.0 records once. Removing the integration entry deletes the archive. Protect the file and backups as they contain meter readings and transaction numbers.
+
+Download diagnostics for a chronological preview of the latest 300 frames and archive_info. To read older records as an administrator, use Home Assistant's Actions tool. All fields are optional. Specify entry_id if several bridges are loaded.
+
+```yaml
+action: goe_ocpp_bridge.get_archive
+data:
+  start: "2026-12-22T18:00:00+01:00"
+  end: "2026-12-22T19:00:00+01:00"
+  action: MeterValues
+  transaction_id: 42
+  limit: 100
+```
+
+Times require Z or a UTC offset. Start is inclusive, end exclusive. Action names are case-sensitive and include results and errors. Transaction filtering covers messages carrying the ID and their correlated counterparts in new recordings. Unnumbered remote starts and legacy frames without IDs can be found by time or action. Results are newest first, 1–500 per page. Pass next_before_id as before_id with the same filters for older pages until null. Only sanitized summaries are stored, never credentials, idTags or raw frames.
 
 ## Development
 

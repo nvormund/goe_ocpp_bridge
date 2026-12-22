@@ -2,6 +2,10 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import timedelta
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP
+from homeassistant.helpers.event import async_track_time_interval
+from .archive_service import register
 import logging
 from dataclasses import dataclass
 from homeassistant.config_entries import ConfigEntry
@@ -14,6 +18,11 @@ from .const import DOMAIN, DEFAULTS, PLATFORMS
 from .storage import HAStateStore
 
 LOGGER = logging.getLogger(__name__)
+
+async def async_setup(hass, config):
+    register(hass)
+    return True
+
 
 @dataclass
 class EntryRuntime:
@@ -37,6 +46,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     coordinator.async_set_updated_data(RuntimeSnapshot())
     runtime = BridgeRuntime(config, async_get_clientsession(hass), HAStateStore(hass,entry.entry_id), coordinator.async_set_updated_data)
     await runtime.store.load()
+    async def shutdown(event):
+        task = entry.runtime_data.task
+        if task:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        await runtime.store.flush()
+
+    entry.async_on_unload(hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, shutdown))
+    entry.async_on_unload(async_track_time_interval(hass, runtime.store.tick, timedelta(seconds=10)))
     entry.runtime_data = EntryRuntime(coordinator, runtime)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.runtime_data.task = entry.async_create_background_task(hass,runtime.run(),f"{DOMAIN}-{entry.entry_id}")

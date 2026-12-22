@@ -68,3 +68,22 @@ async def test_filter_transaction_and_redaction(tmp_path):
     assert db.query(transaction_id=0)["matching"] == 6
     assert db.query(action="MeterValues",transaction_id=1)["matching"] == 2
     assert "PRIVATE" not in str(db.query())
+
+
+def test_chart_filter_and_units(tmp_path):
+    db = Archive(tmp_path/"curves.db")
+    db.initialize([])
+    now = datetime.now(timezone.utc).timestamp()
+    def sample(tx,ts):
+        return {**row(ts),"action":"MeterValues","data":{"transactionId":tx,
+            "meterValue":[{"timestamp":iso(ts),"sampledValue":[
+                {"measurand":"Power.Active.Import","value":"3490","unit":"W"},
+                {"measurand":"Energy.Active.Import.Register","value":"15566162","unit":"Wh"}]}]}}
+    db.write([sample(0,now-30),sample(1,now-20),sample(2,now-10)])
+    result=db.query(overview=True,transaction_id=0)
+    assert result["transactions"] == [2,1,0] and result["actions"] == ["MeterValues"]
+    assert result["points"]==[dict(t=round((now-30)*1000),power=3.49,energy=15566.162)]
+    assert db.query(overview=True,start=iso(now-15))["samples"]==1
+    db.write([sample(2,now+i) for i in range(1300)])
+    result=db.query(overview=True)
+    assert result["samples"]==1303 and len(result["points"])==1200

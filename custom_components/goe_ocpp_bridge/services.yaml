@@ -37,3 +37,11 @@ get_archive:
           min: 1
           max: 500
           mode: box
+    list_entries:
+      name: Verfügbare Bridges auflisten
+      selector:
+        boolean:
+    overview:
+      name: Filterauswahl und Messkurven abrufen
+      selector:
+        boolean:

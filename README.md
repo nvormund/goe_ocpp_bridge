@@ -1,4 +1,4 @@
-# go-e OCPP Bridge 0.3.1
+# go-e OCPP Bridge 0.4.0
 
 Native Home Assistant integration for one go-eCharger per entry and an outbound OCPP 1.6 JSON connection. Derived from [the standalone app](https://github.com/nvormund/go-e_v1_v2_OCPP_bridge_ha_addon) at 4096ef361bbbbdba6b3258dfa973bd9e4f8795bd. The app is separate. This version has loopback coverage. Verify your firmware, metering and backend on a controlled session before relying on live operation. No billing certification.
 
@@ -17,6 +17,15 @@ Native Home Assistant integration for one go-eCharger per entry and an outbound 
 - API v1 uses alw=1/0. API v2 uses frc=2/1 (forced on/off, not neutral). Check how this interacts with local schedules and existing automations. The bridge checks alw after commands. A failed enable triggers a compensating stop. Only the active transaction ID can be stopped remotely.
 - The journal persists the transaction ID, baseline and pending stop. Reconnection does not automatically re-enable charging. Disconnection of the vehicle or local withdrawal of charging permission closes a tracked transaction. A lost stop reply retries the same stop data. Local charging without a remote start does not create an OCPP transaction.
 - If a start reply is lost, check the backend for an open transaction and close it there if necessary. Only then acknowledge the lock in Reconfigure. Never clear a lock by deleting the entry. If HA was offline, independently check the meter and vehicle identity before relying on the session record.
+## Sidebar panel
+
+Open **OCPP-Archiv** in Home Assistant as an administrator. The German-language panel is installed with the integration. No separate dashboard resources are required. Reload the browser after the upgrade. The sidebar panel requires the Home Assistant frontend.
+
+- Choose a bridge, local date/time range (browser time zone, end exclusive), transaction and message type. Clear all filters to return to the rolling week.
+- Open a row to inspect the redacted JSON. Outbound frames are green, incoming frames blue. The first page refreshes every 15 seconds while visible unless Live is disabled. Browsing older pages pauses automatic updates.
+- The power and energy curves use the transmitted MeterValues timestamps for the selected time and transaction. The message type filters only the log and exports. Up to 1,200 samples per curve are displayed. Energy-only mode has no power curve. Hover or touch to inspect a point.
+- CSV and JSON download all pages of matching messages, newest first. Large exports use browser memory. The panel uses only local resources and has no charging controls.
+
 ## Seven-day archive
 
 Each entry stores redacted OCPP frames in a SQLite file in the HA configuration directory. The latest 168 hours are searchable. Older records expire from queries immediately and are purged during normal operation (roughly once per minute or sooner) and at startup. Writes are batched every ten seconds and flushed on normal shutdown, unload or read. Sudden power loss can lose buffered frames. The first upgrade imports the remaining 0.2.0 records once. Removing the integration entry deletes the archive. Protect the file and backups as they contain meter readings and transaction numbers.

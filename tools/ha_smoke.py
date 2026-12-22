@@ -74,6 +74,22 @@ async def main():
                 async def archive(**filters):
                     return await hass.services.async_call("goe_ocpp_bridge","get_archive",
                         filters,blocking=True,return_response=True)
+                from homeassistant.components import frontend
+                from custom_components.goe_ocpp_bridge import panel
+                # Minimal HA bootstrap has no frontend bundle. Exercise real panel
+                # registration with a stand-in for the HTTP static-path registrar.
+                from unittest.mock import AsyncMock
+                http = AsyncMock()
+                with patch.object(hass.http,"async_register_static_paths", http.async_register_static_paths):
+                    hass.config.components.add("frontend")
+                    await panel.setup_panel(hass)
+                    await panel.add_entry(hass,entry)
+                    hass.config.components.remove("frontend")
+                static = http.async_register_static_paths.call_args.args[0][0]
+                assert Path(static.path).is_file()
+                assert hass.data[frontend.DATA_PANELS][panel.PATH].require_admin
+                assert (await archive(list_entries=True))["entries"][0]["id"]==entry.entry_id
+                assert "BootNotification" in (await archive(overview=True))["actions"]
                 first = await archive(action="BootNotification",limit=1)
                 assert first["matching"] == 2 and first["next_before_id"], first
                 older = await archive(before_id=first["next_before_id"])
@@ -103,7 +119,10 @@ async def main():
                 task=entry.runtime_data.task
                 assert await hass.config_entries.async_unload(entry.entry_id)
                 assert task.done()
+                assert not frontend.async_panel_exists(hass,panel.PATH)
                 assert await hass.config_entries.async_setup(entry.entry_id)
+                assert frontend.async_panel_exists(hass,panel.PATH)
+                print("PASS: admin panel registration, unloading, reloading and overview")
                 assert (await archive(before_id=first["next_before_id"]))["records"] == older["records"]
                 print("PASS: archive action, filters, cursor and persistence across reload")
                 assert await hass.config_entries.async_unload(entry.entry_id)

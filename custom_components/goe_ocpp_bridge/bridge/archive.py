@@ -2,6 +2,7 @@
 from contextlib import closing
 from datetime import datetime, timezone
 import json
+import math
 from pathlib import Path
 import sqlite3
 import time
@@ -62,7 +63,7 @@ class Archive:
             db.execute("DELETE FROM frames WHERE ts < ?", (time.time()-RETENTION,))
 
     def query(self, start=None, end=None, action=None, transaction_id=None,
-              before_id=None, limit=100):
+              before_id=None, limit=100, overview=False):
         lower = max(time.time()-RETENTION, timestamp(start) if start else 0)
         where = ["ts >= ?"]
         params = [lower]
@@ -74,6 +75,8 @@ class Archive:
                 params.append(value)
         sql = " FROM frames WHERE " + " AND ".join(where)
         with closing(sqlite3.connect(self.path)) as db:
+            if overview:
+                return self._overview(db, sql, params)
             count, oldest = db.execute("SELECT COUNT(*),MIN(ts)"+sql,params).fetchone()
             rows = db.execute("SELECT id,tx,body"+sql+" ORDER BY id DESC LIMIT ?",
                               [*params,limit]).fetchall()
@@ -81,3 +84,45 @@ class Archive:
                 "oldest":datetime.fromtimestamp(oldest,timezone.utc).isoformat() if oldest is not None else None,
                 "next_before_id":rows[-1][0] if count > len(rows) else None,
                 "records":[dict(json.loads(body),id=i,transaction_id=tx) for i,tx,body in rows]}
+
+    @staticmethod
+    def _overview(db, sql, params):
+        """Show all selectors, but restrict curves to the selected time and transaction."""
+        cutoff = time.time() - RETENTION
+        actions = [r[0] for r in db.execute(
+            "SELECT DISTINCT action FROM frames WHERE ts>=? ORDER BY action", (cutoff,))]
+        transactions = [r[0] for r in db.execute(
+            "SELECT tx FROM frames WHERE tx IS NOT NULL AND ts>=? GROUP BY tx ORDER BY MAX(id) DESC",
+            (cutoff,))]
+        points = []
+        for ts, body in db.execute("SELECT ts,body"+sql+" AND action='MeterValues' ORDER BY id",params):
+            frame = json.loads(body)
+            for meter in frame["data"].get("meterValue", []):
+                if not isinstance(meter, dict):
+                    continue
+                try:
+                    when = timestamp(meter["timestamp"])
+                except (KeyError, ValueError, TypeError, OverflowError):
+                    when = ts
+                values = {}
+                for sample in meter.get("sampledValue", []):
+                    if not isinstance(sample, dict):
+                        continue
+                    try:
+                        value = float(sample["value"])
+                    except (KeyError, ValueError, TypeError, OverflowError):
+                        continue
+                    if not math.isfinite(value):
+                        continue
+                    key = sample.get("measurand")
+                    if key == "Power.Active.Import" and sample.get("unit") == "W":
+                        values["power"] = value / 1000
+                    elif key == "Energy.Active.Import.Register" and sample.get("unit") == "Wh":
+                        values["energy"] = value / 1000
+                if values:
+                    points.append({"t": round(when*1000), **values})
+        points.sort(key=lambda p:p["t"])
+        n = len(points)
+        if n > 1200:
+            points = [points[round(i*(n-1)/1199)] for i in range(1200)]
+        return {"actions":actions,"transactions":transactions,"samples":n,"points":points}

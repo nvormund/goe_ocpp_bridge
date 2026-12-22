@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.0
+- Admin-only OCPP-Archiv panel with live message log, JSON details, transaction and time filters, charts and complete filtered CSV/JSON downloads.
+- Add read-only overview and entry selection to get_archive. No database or charging changes.
+
 ## 0.3.1
 - Prevent a coarse total register from overriding a valid session delta during a transaction.
 - Add Marketplace brand icon and validation workflows.

@@ -6,6 +6,7 @@ from datetime import timedelta
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.helpers.event import async_track_time_interval
 from .archive_service import register
+from . import panel
 import logging
 from dataclasses import dataclass
 from homeassistant.config_entries import ConfigEntry
@@ -23,6 +24,7 @@ CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 async def async_setup(hass, config):
     register(hass)
+    await panel.setup_panel(hass)
     return True
 
 
@@ -59,6 +61,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     entry.async_on_unload(async_track_time_interval(hass, runtime.store.tick, timedelta(seconds=10)))
     entry.runtime_data = EntryRuntime(coordinator, runtime)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    await panel.add_entry(hass, entry)
     entry.runtime_data.task = entry.async_create_background_task(hass,runtime.run(),f"{DOMAIN}-{entry.entry_id}")
     return True
 
@@ -70,6 +73,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         task.cancel()
         await asyncio.gather(task,return_exceptions=True)
     await entry.runtime_data.bridge.store.flush()
+    panel.remove_entry(hass, entry)
     return True
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:

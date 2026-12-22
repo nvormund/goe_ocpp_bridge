@@ -69,6 +69,30 @@ async def main():
                 states=hass.states.async_all()
                 assert any(s.domain=="sensor" and s.state in ("12300","12300.0") for s in states),states
                 assert entry.runtime_data.coordinator.data.connected
+                switch, = hass.states.async_entity_ids("switch")
+                assert hass.states.get(switch).state=="on"
+                assert entry.runtime_data.bridge.store.records
+                flow=await hass.config_entries.flow.async_init("goe_ocpp_bridge",
+                    context={"source":"reconfigure","entry_id":entry.entry_id})
+                values={**entry.data, "backend_url":url.replace("ws:", "wss:"), "allow_remote_start":True,
+                        "allow_remote_stop":True,"meter_values_mode":"transaction_only"}
+                values.pop("test_mode",None)
+                values.pop("basic_auth_password",None)
+                # The test endpoint is plaintext loopback. Keep the actual WSS
+                # configuration gate and substitute only the socket factory.
+                with patch("custom_components.goe_ocpp_bridge.bridge.ocpp_bridge._connect_websocket",
+                           side_effect=lambda cfg: websockets.connect(url,subprotocols=["ocpp1.6"])):
+                    result=await hass.config_entries.flow.async_configure(flow["flow_id"],values)
+                    assert result["reason"]=="reconfigure_successful",result
+                    await hass.async_block_till_done()
+                    for action, expected in [("turn_off",False),("turn_on",True)]:
+                        await hass.services.async_call("switch",action,{"entity_id":switch},blocking=True)
+                        await hass.async_block_till_done()
+                        assert entry.state==ConfigEntryState.LOADED
+                        assert entry.runtime_data.bridge.config.bridge.read_only is expected
+                        assert entry.runtime_data.bridge.config.bridge.allow_remote_start is not expected
+                        assert hass.states.get(switch).state==("on" if expected else "off")
+                    print("PASS: archive, reconfigure and test/live/test switch")
                 task=entry.runtime_data.task
                 assert await hass.config_entries.async_unload(entry.entry_id)
                 assert task.done()

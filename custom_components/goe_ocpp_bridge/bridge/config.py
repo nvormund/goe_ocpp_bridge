@@ -1,4 +1,4 @@
-"""Configuration for the experimental read-only bridge."""
+"""Bridge configuration."""
 from dataclasses import dataclass
 
 @dataclass(frozen=True)
@@ -27,17 +27,16 @@ class BridgeConfig:
     meter_values_integer_wh: bool = False
     debug_mode: bool = False
     debug_close_reason: bool = True
-    # Deliberately immutable safety gates for the first preview.
     dry_run: bool = True
     read_only: bool = True
     allow_remote_start: bool = False
     allow_remote_stop: bool = False
 
     def __post_init__(self):
-        if not self.dry_run or not self.read_only or self.allow_remote_start or self.allow_remote_stop:
-            raise ValueError("This preview supports read-only operation only")
-        if self.meter_values_mode not in ("disabled", "always"):
-            raise ValueError("Only disabled and always are supported in the read-only preview")
+        if self.read_only != self.dry_run or (self.read_only and (self.allow_remote_start or self.allow_remote_stop)):
+            raise ValueError("Inconsistent test mode")
+        if self.meter_values_mode not in ("disabled", "always", "transaction_only"):
+            raise ValueError("Invalid meter mode")
         for value in (self.meter_interval_seconds, self.heartbeat_interval_seconds,
                       self.reconnect_interval_seconds, self.websocket_ping_interval_seconds,
                       self.websocket_ping_timeout_seconds):

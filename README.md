@@ -1,50 +1,24 @@
-# go-e OCPP Bridge — native Home Assistant preview
+# go-e OCPP Bridge 0.2.0
 
-**Experimental read-only developer preview (0.1.0). Not a production or billing-ready release.** This is a separate port of the [existing Home Assistant add-on](https://github.com/nvormund/go-e_v1_v2_OCPP_bridge_ha_addon) at commit `4096ef361bbbbdba6b3258dfa973bd9e4f8795bd`. The add-on remains independent and unchanged.
+Native Home Assistant integration for one go-eCharger per entry and an outbound OCPP 1.6 JSON connection. Derived from [the standalone app](https://github.com/nvormund/go-e_v1_v2_OCPP_bridge_ha_addon) at 4096ef361bbbbdba6b3258dfa973bd9e4f8795bd. The app is separate. This version has loopback coverage. Verify your firmware, metering and backend on a controlled session before relying on live operation. No billing certification.
 
-This integration reads go-eCharger HTTP API v1/v2 and connects outward to an OCPP 1.6 JSON backend as a virtual charge point. It reports BootNotification, Heartbeat, StatusNotification and optionally MeterValues. Wallbox polling continues independently of backend availability.
+## Installation and upgrade
 
-**Safety constraints**
-- Only use a test charger/backend and never run the original add-on and this integration against the same physical charger or OCPP identity simultaneously.
-- Read-only is enforced in code: RemoteStartTransaction and RemoteStopTransaction are always rejected. No HTTP control requests are implemented in this preview. It does not start, settle or restore OCPP transactions, or generate MeterValues for transactions; periodic MeterValues are disabled by default.
-- Connecting to an OCPP backend still sends operational information and registers the charge point; use a test identity, not a live/production identity.
-- Use `wss://` for remote backends. Basic auth requires WSS and certificate verification. Local unencrypted `ws://` is supported for test servers without credentials.
-- No archive, Ingress, or Supervisor stdin export yet; existing add-on data is not migrated.
-- No HA control switch. Diagnostics deliberately exclude addresses, credentials and raw payloads.
+1. Stop the old bridge and turn off its automatic startup. Close any outstanding transaction first. Never run two bridges with the same charger or OCPP identity. Back up HA and keep any old archives you need.
+2. Install or update this custom repository as an integration through Marketplace, or copy custom_components/goe_ocpp_bridge to the HA custom_components directory. Restart HA. Existing 0.1.0 entries keep their entities, settings and test mode. No app state or archive is imported.
+3. For a new entry open Settings → Devices & services → Add integration → go-e OCPP Bridge. Enter the charger HTTP address, API version, full backend WebSocket URL (including the backend's required path and ID), charge point ID and connector number. The ID field does not append to the URL. Use a test endpoint for commissioning.
+4. Check both connection sensors. Test mode sends BootNotification, Heartbeat, StatusNotification and any configured periodic MeterValues to the actual endpoint. It rejects remote commands and never writes to the charger. Polling continues when the backend disconnects.
+5. Under Devices & services → go-e OCPP Bridge → entry menu → Reconfigure, check the production URL, ID and credentials. Use verified wss:// for live operation. Basic auth requires WSS. Leave the password blank only to reuse it for the same endpoint and username. Protect HA backups and network access to the charger.
+6. Enable remote start and/or stop as required. Both default to off. Choose transaction_only for periodic readings during an OCPP session, always for periodic telemetry even outside transactions, or disabled for no periodic readings. Saving returns to test mode. Open the device and turn off **Test mode** under Configuration to go live. The switch persists across restart and reloads only this entry. Finish outstanding transactions before switching or reconfiguring.
 
-## Manual test installation
+## Session behavior
 
-1. Back up your HA configuration. Stop the original bridge for the test charger.
-2. Copy the complete `custom_components/goe_ocpp_bridge` folder into your Home Assistant configuration directory (i.e. `config/custom_components/goe_ocpp_bridge`).
-3. Restart Home Assistant. Look for **go-e OCPP Bridge (Preview)** under Settings → Devices & services → Add integration.
-4. Enter your charger address, API version (auto/v1/v2), and **test** backend OCPP URL and ID. The setup checks only HTTP telemetry. The background task then connects to OCPP.
-5. Keep periodic MeterValues set to disabled for the first check. Verify charger reachability and OCPP connection separately. The backend must negotiate `ocpp1.6`.
-6. To stop the bridge, disable/remove the integration entry. It will close its WebSocket and polling tasks; it will not issue any charging commands.
-
-The preview declares HA 2026.12.0 as its minimum Marketplace version; older versions have not been tested. No Marketplace catalog submission or release has been made. The configuration entry's basic auth password is stored by HA in its normal config entry storage, not encrypted by this integration; protect HA backups and filesystem. To change setup parameters in this first preview, remove and re-add the entry. This clears the preview's local cached state.
+- Remote starts require a connected vehicle, disabled charging permission, a usable meter, no fault, matching connector and no other transaction. Charging profiles are rejected. The backend must approve StartTransaction before the bridge enables charging. An accepted remote command acknowledges the request, not energy flow. Vehicle schedules can still delay charging.
+- API v1 uses alw=1/0. API v2 uses frc=2/1 (forced on/off, not neutral). Check how this interacts with local schedules and existing automations. The bridge checks alw after commands. A failed enable triggers a compensating stop. Only the active transaction ID can be stopped remotely.
+- The journal persists the transaction ID, baseline and pending stop. Reconnection does not automatically re-enable charging. Disconnection of the vehicle or local withdrawal of charging permission closes a tracked transaction. A lost stop reply retries the same stop data. Local charging without a remote start does not create an OCPP transaction.
+- If a start reply is lost, check the backend for an open transaction and close it there if necessary. Only then acknowledge the lock in Reconfigure. Never clear a lock by deleting the entry. If HA was offline, independently check the meter and vehicle identity before relying on the session record.
+- Download diagnostics from the integration entry to see the last 300 redacted OCPP frames and pending operation. The rolling archive is stored locally, flushed after idle periods and on unload. It includes transaction IDs and meter readings. It omits idTags, credentials, raw frames and URLs. Removing the entry deletes its journal and archive. No Ingress interface is needed.
 
 ## Development
 
-Core tests do not require HA or physical hardware:
-
-```sh
-python -m pip install -r requirements-test.txt
-python -m pytest -q
-```
-
-Tests exercise v1 conversion and v2 zero values, read-only safety, actual localhost OCPP messages using the modern ocpp/websockets libraries, and cancellation. The port contains the MIT-licensed source derived from the upstream add-on; see LICENSE. The 15 core tests passed under Python 3.12.16 and 3.14.2. A local smoke test using Home Assistant 2026.12.0 passed actual config flow, setup, HTTP/OCPP traffic, entities, unload and reload with loopback servers. The sandbox test substitutes a test-owned aiohttp session for HA's network-discovery resolver and mocks interface enumeration. Physical wallbox and production backend tests, normal HA OS/container networking, and Marketplace validation remain pending.
-
-To repeat the HA smoke test in a disposable Python 3.14 environment:
-
-```sh
-python -m pip install homeassistant==2026.12.0 ocpp==2.1.0 websockets==16.0
-python tools/ha_smoke.py
-```
-
-## Roadmap
-
-- Full HA setup/reload/disable tests, device and backend compatibility.
-- Options/reconfigure flow, stable device identity, stricter API parsing.
-- Fully safe transaction reconciliation and explicitly authorized remote controls.
-- Restore bounded OCPP archive with authenticated HA access.
-- Brand assets, release, Hassfest and HACS checks and Marketplace submission.
+Run python -m pip install -r requirements-test.txt and python -m pytest -q. For the HA lifecycle test use Python 3.14 with homeassistant==2026.12.0, ocpp==2.1.0 and websockets==16.0 and run python tools/ha_smoke.py. The test substitutes network discovery, a test HTTP session and a loopback socket for the WSS switch check. It does not validate production TLS or physical charging.

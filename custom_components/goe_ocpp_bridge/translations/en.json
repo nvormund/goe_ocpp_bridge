@@ -2,8 +2,8 @@
   "config": {
     "step": {
       "user": {
-        "title": "go-e OCPP Bridge (Preview)",
-        "description": "Read-only preview. Remote commands are always rejected. Use a test backend and never run two bridges for one charger.",
+        "title": "go-e OCPP Bridge",
+        "description": "Starts in test mode with OCPP telemetry. Remote controls require test mode off. Run only one bridge per charger.",
         "data": {
           "host": "Wallbox HTTP address",
           "api_version": "go-e API version",
@@ -16,7 +16,30 @@
           "timeout": "HTTP timeout (seconds)",
           "meter_values_mode": "Periodic MeterValues",
           "meter_values_energy_only": "Energy only",
-          "meter_values_integer_wh": "Integer Wh"
+          "meter_values_integer_wh": "Integer Wh",
+          "allow_remote_start": "Allow remote start in live mode",
+          "allow_remote_stop": "Allow remote stop in live mode"
+        }
+      },
+      "reconfigure": {
+        "title": "go-e OCPP Bridge",
+        "description": "Saving restores test mode. Leave password blank to reuse it on the same backend. Live mode requires wss://.",
+        "data": {
+          "host": "Wallbox HTTP address",
+          "api_version": "go-e API version",
+          "backend_url": "OCPP WebSocket URL",
+          "charge_point_id": "Charge point ID",
+          "connector_id": "Connector ID",
+          "basic_auth_user": "Basic auth user",
+          "basic_auth_password": "Basic auth password",
+          "poll_interval": "Polling interval (seconds)",
+          "timeout": "HTTP timeout (seconds)",
+          "meter_values_mode": "Periodic MeterValues",
+          "meter_values_energy_only": "Energy only",
+          "meter_values_integer_wh": "Integer Wh",
+          "allow_remote_start": "Allow remote start in live mode",
+          "allow_remote_stop": "Allow remote stop in live mode",
+          "confirmed_closed": "Unconfirmed start – I verified the transaction is closed or absent in the backend. Clear lock."
         }
       }
     },
@@ -25,7 +48,9 @@
       "cannot_connect": "Could not read the go-e API"
     },
     "abort": {
-      "already_configured": "Already configured"
+      "already_configured": "Already configured",
+      "busy": "Bridge not ready or transaction pending",
+      "reconfigure_successful": "Saved in test mode."
     }
   },
   "entity": {
@@ -58,6 +83,11 @@
       },
       "charger_connected": {
         "name": "Wallbox connection"
+      }
+    },
+    "switch": {
+      "test_mode": {
+        "name": "Test mode"
       }
     }
   }

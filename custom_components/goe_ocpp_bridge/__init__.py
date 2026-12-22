@@ -1,4 +1,4 @@
-"""Native, read-only go-e OCPP Bridge preview."""
+"""Native go-e OCPP bridge."""
 from __future__ import annotations
 
 import asyncio
@@ -18,20 +18,26 @@ LOGGER = logging.getLogger(__name__)
 @dataclass
 class EntryRuntime:
     coordinator: DataUpdateCoordinator
+    bridge: BridgeRuntime
     task: asyncio.Task | None = None
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    data = {**DEFAULTS, **entry.data}
+    data = {**DEFAULTS, **entry.data, **entry.options}
+    test = data["test_mode"]
     config = AppConfig(
         GoeConfig(data["host"],data["api_version"],data["timeout"]),
         OcppConfig(data["backend_url"],data["charge_point_id"],data["connector_id"],data["basic_auth_user"],data["basic_auth_password"]),
-        BridgeConfig(meter_interval_seconds=data["poll_interval"],meter_values_mode=data["meter_values_mode"],
+        BridgeConfig(read_only=test, dry_run=test,
+                     allow_remote_start=not test and data["allow_remote_start"],
+                     allow_remote_stop=not test and data["allow_remote_stop"],
+                     meter_interval_seconds=data["poll_interval"],meter_values_mode=data["meter_values_mode"],
                      meter_values_energy_only=data["meter_values_energy_only"],meter_values_integer_wh=data["meter_values_integer_wh"]),
     )
     coordinator = DataUpdateCoordinator(hass, LOGGER, name=DOMAIN, config_entry=entry)
     coordinator.async_set_updated_data(RuntimeSnapshot())
     runtime = BridgeRuntime(config, async_get_clientsession(hass), HAStateStore(hass,entry.entry_id), coordinator.async_set_updated_data)
-    entry.runtime_data = EntryRuntime(coordinator)
+    await runtime.store.load()
+    entry.runtime_data = EntryRuntime(coordinator, runtime)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.runtime_data.task = entry.async_create_background_task(hass,runtime.run(),f"{DOMAIN}-{entry.entry_id}")
     return True
@@ -43,6 +49,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if task:
         task.cancel()
         await asyncio.gather(task,return_exceptions=True)
+    await entry.runtime_data.bridge.store.flush()
     return True
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:

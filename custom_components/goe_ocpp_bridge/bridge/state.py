@@ -6,7 +6,9 @@ from typing import Protocol
 class BridgeState:
     last_status: str | None = None
     active_transaction_id: int | None = None
-    active_id_tag: str | None = None
+    pending: str | None = None
+    stop_meter: int | None = None
+    stop_time: str | None = None
     transaction_start_meter_wh: float | None = None
     transaction_start_session_wh: float | None = None
     last_meter_wh: float | None = None

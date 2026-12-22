@@ -194,7 +194,8 @@ def _message_id(value: str) -> str:
 class DiagnosticConnection:
     """Wrap send/recv without changing the bytes passed to the OCPP library."""
 
-    def __init__(self, connection: Any):
+    def __init__(self, connection: Any, record=None):
+        self.record = record
         self.connection = connection
         self.pending: OrderedDict[tuple[str, str], tuple[str, float]] = OrderedDict()
 
@@ -217,6 +218,8 @@ class DiagnosticConnection:
             if kind == 2 and len(frame) == 4 and isinstance(frame[2], str):
                 action = frame[2] if frame[2] in _ACTIONS else "<unknown action>"
                 self.pending[(direction, raw_id)] = (action, time.monotonic())
+                if self.record:
+                    self.record(direction, action, _safe_payload(frame[3]))
                 # Bounded even when calls time out or invalid requests arrive.
                 while len(self.pending) > 256:
                     self.pending.popitem(last=False)
@@ -226,6 +229,8 @@ class DiagnosticConnection:
                 origin = "TX" if direction == "RX" else "RX"
                 pending = self.pending.pop((origin, raw_id), None)
                 action, latency = (pending[0], f"{elapsed_ms(pending[1]):.1f}ms") if pending else ("<unmatched>", "unknown")
+                if self.record:
+                    self.record(direction, action + (" result" if kind == 3 else " error"), _safe_payload(frame[2]) if kind == 3 else {})
                 if pending is None:
                     LOGGER.warning("OCPP %s response with unmatched id=%s", direction, identifier)
                 if kind == 4:

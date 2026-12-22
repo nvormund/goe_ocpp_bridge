@@ -3,8 +3,8 @@ from __future__ import annotations
 import aiohttp
 
 from .config import GoeConfig
-from .goe_client import GoeClient, log_snapshot, normalize_host, nrg_current_a, nrg_power_w, number_or_none, request_goe
-from .models import ChargerSnapshot, ChargerStatus, MeterReading, utc_now
+from .goe_client import GoeClient, normalize_host, number_or_none, request_goe
+from .models import ChargerSnapshot, MeterReading, utc_now
 
 
 class GoeV2Client(GoeClient):
@@ -21,56 +21,35 @@ class GoeV2Client(GoeClient):
         return parse_v2_status(data)
 
     async def start_charging(self) -> None:
-        raise RuntimeError("Read-only preview")
+        await request_goe(self.session, self.base_url, "/api/set", params={"frc": "2"}, timeout=self.timeout)
 
     async def stop_charging(self) -> None:
-        raise RuntimeError("Read-only preview")
+        await request_goe(self.session, self.base_url, "/api/set", params={"frc": "1"}, timeout=self.timeout)
 
 
 def parse_v2_status(data: dict) -> ChargerSnapshot:
-    car_state = str(data.get("car", "0"))
-    allow = str(data.get("alw", "0"))
-    error = str(data.get("err", "0"))
-    if error not in {"0", "None", "none", ""}:
-        status = ChargerStatus.FAULTED
-    elif car_state == "2" and allow == "1":
-        status = ChargerStatus.CHARGING
-    elif car_state in {"1", "2"}:
-        status = ChargerStatus.PREPARING
-    else:
-        status = ChargerStatus.AVAILABLE
-
+    from .goe_v1 import parse_v1_status
+    mapped = parse_v1_status({"car": data.get("car"), "err": data.get("err", 0),
+                              "alw": int(data.get("alw") in (True, 1, "1"))})
+    status = mapped.status
     nrg = data.get("nrg") if isinstance(data.get("nrg"), list) else []
     voltage = number_or_none(nrg[0]) if len(nrg) > 0 else None
     raw_energy = number_or_none(data.get("eto"))
     raw_power = number_or_none(data.get("pwr"))
-    measured_current = nrg_current_a(nrg)
-    raw_acu = number_or_none(data.get("acu"))
-    energy_wh = raw_energy if raw_energy is not None else number_or_none(data.get("wh"))
-    power_w = raw_power if raw_power is not None else nrg_power_w(nrg)
-    current_a = measured_current if measured_current is not None else raw_acu
-
+    phases = [number_or_none(v) for v in nrg[4:7]]
+    current_a = max((v for v in phases if v is not None and v >= 0), default=None)
+    power_w = raw_power if raw_power is not None else (number_or_none(nrg[11]) if len(nrg)>11 else None)
+    energy_wh = raw_energy
     snapshot = ChargerSnapshot(
         status=status,
         meter=MeterReading(
             timestamp=utc_now(),
-            energy_wh=energy_wh,
+            energy_wh=energy_wh, session_energy_wh=number_or_none(data.get("wh")),
             power_w=power_w,
             current_a=current_a,
             voltage_v=voltage,
         ),
-        raw=data,
+        raw=data, active_transaction_status=mapped.active_transaction_status,
     )
 
-    log_snapshot("v2", snapshot, {
-        "status": "car/alw/err",
-        "energy_wh": "eto" if raw_energy is not None else "wh (fallback)",
-        "power_w": "pwr" if raw_power is not None else ("nrg[11] * 10" if number_or_none(nrg[11] if len(nrg) > 11 else None) is not None else "nrg[7..9] phase powers"),
-        "current_a": "nrg[4..6] / 10 (max)" if measured_current is not None else ("acu" if raw_acu is not None else "missing"),
-        "voltage_v": "nrg[0]",
-    }, [key for key, value in (("eto", raw_energy), ("pwr", raw_power)) if value == 0] +
-        (["acu"] if measured_current is None and raw_acu == 0 else []) +
-        (["nrg[4..6] (zero currents ignored by existing parser)"]
-         if measured_current is None and any(number_or_none(nrg[i]) == 0 for i in (4, 5, 6) if len(nrg) > i) else []))
     return snapshot
-

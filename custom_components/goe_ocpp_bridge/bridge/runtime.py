@@ -22,6 +22,9 @@ class BridgeRuntime:
         self.store = store
         self.publish = publish
         self.snapshot = RuntimeSnapshot()
+        self.lock = asyncio.Lock()
+        self.blocked = False
+        self.busy = False
 
     def _set(self, **changes):
         from dataclasses import replace
@@ -37,12 +40,13 @@ class BridgeRuntime:
         client = None
         while True:
             try:
-                if client is None:
-                    version, client, snap = await probe(self.config.goe, self.session)
-                else:
-                    version = self.snapshot.api_version
-                    snap = await client.get_snapshot()
-                self._set(charger=snap, api_version=version)
+                async with self.lock:
+                    if client is None:
+                        version, client, snap = await probe(self.config.goe, self.session)
+                    else:
+                        version = self.snapshot.api_version
+                        snap = await client.get_snapshot()
+                    self._set(charger=snap, api_version=version)
             except asyncio.CancelledError:
                 raise
             except Exception:
@@ -74,3 +78,31 @@ class BridgeRuntime:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
             self._set(charger=None, connected=False)
+
+    async def control(self, start):
+        if self.config.bridge.read_only:
+            raise PermissionError("Test mode")
+        async with self.lock:
+            from dataclasses import replace
+            version = self.snapshot.api_version
+            if version is None:
+                raise ConnectionError("No API selected")
+            _, client, snap = await probe(replace(self.config.goe, api_version=version), self.session)
+            if start and not can_start(snap):
+                raise ValueError("Wallbox no longer ready")
+            await (client.start_charging() if start else client.stop_charging())
+            for _ in range(4):
+                snap = await client.get_snapshot()
+                self._set(charger=snap)
+                if str(snap.raw.get("alw")).lower() in (("true","1") if start else ("false","0")):
+                    return snap
+                await asyncio.sleep(.5)
+            raise ConnectionError("Wallbox did not confirm command")
+
+
+def can_start(snap):
+    return (snap.status.value in ("Preparing", "Finishing")
+            and str(snap.raw.get("car")) in ("2","3","4")
+            and str(snap.raw.get("err")) == "0"
+            and str(snap.raw.get("alw")).lower() in ("false","0")
+            and snap.meter.energy_wh is not None and snap.meter.energy_wh >= 0)

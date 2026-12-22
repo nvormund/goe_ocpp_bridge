@@ -1,7 +1,10 @@
 """Integration constants."""
 DOMAIN = "goe_ocpp_bridge"
-PLATFORMS = ["sensor", "binary_sensor"]
+PLATFORMS = ["sensor", "binary_sensor", "switch"]
 DEFAULTS = {
+    "test_mode": True,
+    "allow_remote_start": False,
+    "allow_remote_stop": False,
     "api_version": "auto",
     "connector_id": 1,
     "basic_auth_user": "",

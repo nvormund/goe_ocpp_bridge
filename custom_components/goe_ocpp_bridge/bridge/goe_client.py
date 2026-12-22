@@ -91,6 +91,8 @@ async def request_goe(
                 path, response.status, elapsed_ms(start), response.content_length,
             )
             response.raise_for_status()
+            if not 200 <= response.status < 300:
+                raise ConnectionError("Unexpected go-e response")
             if not read_status:
                 return response.status
             data = await response.json(content_type=None)

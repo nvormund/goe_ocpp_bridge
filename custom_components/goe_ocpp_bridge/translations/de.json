@@ -2,8 +2,8 @@
   "config": {
     "step": {
       "user": {
-        "title": "go-e OCPP Bridge (Preview)",
-        "description": "Nur-Lese-Vorschau. Fernbefehle werden immer abgelehnt. Nur ein Test-Backend verwenden und niemals zwei Bridges für dieselbe Wallbox starten.",
+        "title": "go-e OCPP Bridge",
+        "description": "Start im Testmodus. OCPP sendet Statusdaten. Fernbefehle bleiben gesperrt, bis der Testmodus ausgeschaltet wird. Nur eine Bridge pro Wallbox betreiben.",
         "data": {
           "host": "HTTP-Adresse der Wallbox",
           "api_version": "go-e API-Version",
@@ -16,7 +16,30 @@
           "timeout": "HTTP-Timeout (Sekunden)",
           "meter_values_mode": "Periodische MeterValues",
           "meter_values_energy_only": "Nur Energie",
-          "meter_values_integer_wh": "Ganze Wh"
+          "meter_values_integer_wh": "Ganze Wh",
+          "allow_remote_start": "Fernstart im Livebetrieb erlauben",
+          "allow_remote_stop": "Fernstopp im Livebetrieb erlauben"
+        }
+      },
+      "reconfigure": {
+        "title": "go-e OCPP Bridge",
+        "description": "Speichern aktiviert den Testmodus. Passwort leer lassen, um es bei gleichem Backend zu behalten. Für Livebetrieb ist wss:// erforderlich.",
+        "data": {
+          "host": "HTTP-Adresse der Wallbox",
+          "api_version": "go-e API-Version",
+          "backend_url": "OCPP WebSocket-URL",
+          "charge_point_id": "Charge-Point-ID",
+          "connector_id": "Connector-ID",
+          "basic_auth_user": "Basic-Auth-Benutzername",
+          "basic_auth_password": "Basic-Auth-Passwort",
+          "poll_interval": "Abfrageintervall (Sekunden)",
+          "timeout": "HTTP-Timeout (Sekunden)",
+          "meter_values_mode": "Periodische MeterValues",
+          "meter_values_energy_only": "Nur Energie",
+          "meter_values_integer_wh": "Ganze Wh",
+          "allow_remote_start": "Fernstart im Livebetrieb erlauben",
+          "allow_remote_stop": "Fernstopp im Livebetrieb erlauben",
+          "confirmed_closed": "Unbestätigter Start – ich habe im Backend geprüft, dass keine Transaktion mehr offen ist. Sperre aufheben."
         }
       }
     },
@@ -25,7 +48,9 @@
       "cannot_connect": "go-e API nicht erreichbar"
     },
     "abort": {
-      "already_configured": "Bereits eingerichtet"
+      "already_configured": "Bereits eingerichtet",
+      "busy": "Bridge nicht bereit oder Transaktion offen",
+      "reconfigure_successful": "Gespeichert. Testmodus aktiv."
     }
   },
   "entity": {
@@ -58,6 +83,11 @@
       },
       "charger_connected": {
         "name": "Wallbox-Verbindung"
+      }
+    },
+    "switch": {
+      "test_mode": {
+        "name": "Testmodus"
       }
     }
   }

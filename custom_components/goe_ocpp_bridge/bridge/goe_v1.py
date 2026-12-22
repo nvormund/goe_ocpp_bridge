@@ -23,10 +23,10 @@ class GoeV1Client(GoeClient):
         return parse_v1_status(data)
 
     async def start_charging(self) -> None:
-        raise RuntimeError("Read-only preview")
+        await request_goe(self.session, self.base_url, "/mqtt", params={"payload": "alw=1"}, timeout=self.timeout)
 
     async def stop_charging(self) -> None:
-        raise RuntimeError("Read-only preview")
+        await request_goe(self.session, self.base_url, "/mqtt", params={"payload": "alw=0"}, timeout=self.timeout)
 
 
 def parse_v1_status(data: dict) -> ChargerSnapshot:

@@ -28,6 +28,8 @@ DIAG = logging.getLogger("custom_components.goe_ocpp_bridge.bridge.diagnostics")
 class GoeOcppChargePoint(OcppChargePoint):
     def __init__(self, config: AppConfig, connection: Any, goe_client: GoeClient, state_store: StateStore, state: BridgeState):
         super().__init__(config.ocpp.charge_point_id, connection, logger=WIRE_LOGGER)
+        self.registered = False
+        self.commands = asyncio.Queue(maxsize=1)
         self.config = config
         self.goe_client = goe_client
         self.state_store = state_store
@@ -192,15 +194,119 @@ class GoeOcppChargePoint(OcppChargePoint):
         )
         await self.state_store.save(self.state)
 
+    def ready(self):
+        return (self.registered and not self.config.bridge.read_only
+                and not self.goe_client.blocked and not self.goe_client.busy
+                and self.state.pending is None)
+
     @on("RemoteStartTransaction")
-    async def on_remote_start_transaction(self, id_tag: str, **kwargs: Any):
-        LOGGER.warning("RemoteStartTransaction rejected: read-only preview")
-        return call_result.RemoteStartTransaction(status="Rejected")
+    async def on_remote_start_transaction(self, id_tag, connector_id=None, charging_profile=None, **kwargs):
+        from .runtime import can_start
+        allowed = (self.ready() and self.config.bridge.allow_remote_start
+                   and self.state.active_transaction_id is None and id_tag.strip()
+                   and connector_id in (None, self.config.ocpp.connector_id)
+                   and charging_profile is None and self.goe_client.snapshot.charger
+                   and can_start(self.goe_client.snapshot.charger))
+        if allowed:
+            self.goe_client.busy = True
+            self.commands.put_nowait(id_tag)
+        return call_result.RemoteStartTransaction(status="Accepted" if allowed else "Rejected")
 
     @on("RemoteStopTransaction")
-    async def on_remote_stop_transaction(self, transaction_id: int, **kwargs: Any):
-        LOGGER.warning("RemoteStopTransaction rejected: read-only preview")
-        return call_result.RemoteStopTransaction(status="Rejected")
+    async def on_remote_stop_transaction(self, transaction_id, **kwargs):
+        allowed = (self.ready() and self.config.bridge.allow_remote_stop
+                   and self.state.active_transaction_id == transaction_id
+                   and self.goe_client.snapshot.charger is not None)
+        if allowed:
+            self.goe_client.busy = True
+            self.commands.put_nowait(None)
+        return call_result.RemoteStopTransaction(status="Accepted" if allowed else "Rejected")
+
+    async def worker(self):
+        while True:
+            tag = await self.commands.get()
+            try:
+                if tag is None:
+                    self.state.pending = "stop_requested"
+                    await self.state_store.save(self.state)
+                    await self.remote_stop()
+                else:
+                    await self.remote_start(tag)
+            finally:
+                self.goe_client.busy = False
+
+    async def remote_start(self, tag):
+        # Obtain backend approval before enabling the charger. An unanswered
+        # start must never be resubmitted as a new billing transaction.
+        snap = await self.goe_client.get_snapshot()
+        from .runtime import can_start
+        if not can_start(snap):
+            return
+        s = self.state
+        s.pending = "start_unconfirmed"
+        await self.state_store.save(s)
+        response = await self.call(call.StartTransaction(
+            connector_id=self.config.ocpp.connector_id, id_tag=tag,
+            meter_start=round(snap.meter.energy_wh), timestamp=_timestamp(snap)))
+        s.active_transaction_id = response.transaction_id
+        s.transaction_start_meter_wh = s.last_meter_wh = snap.meter.energy_wh
+        s.transaction_start_session_wh = snap.meter.session_energy_wh
+        s.pending = "enable_unconfirmed"
+        await self.state_store.save(s)
+        if response.id_tag_info.get("status") != "Accepted":
+            await self.finish(snap, "DeAuthorized")
+            return
+        try:
+            enabled = await self.goe_client.control(True)
+            if (enabled.meter.session_energy_wh is not None
+                    and s.transaction_start_session_wh is not None
+                    and enabled.meter.session_energy_wh < s.transaction_start_session_wh):
+                s.transaction_start_session_wh = 0
+        except Exception as exc:
+            log_failure(LOGGER, "Start failed, revoking enable", exc)
+            s.pending = "stop_requested"
+            await self.state_store.save(s)
+            await self.remote_stop()
+            return
+        s.pending = None
+        await self.state_store.save(s)
+
+    async def remote_stop(self):
+        snap = await self.goe_client.get_snapshot()
+        if str(snap.raw.get("car")) != "1" and str(snap.raw.get("alw")).lower() not in ("0","false"):
+            snap = await self.goe_client.control(False)
+        await self.finish(snap, "Remote")
+
+    async def finish(self, snap, reason):
+        s = self.state
+        if s.stop_time is None:
+            s.stop_time = _timestamp(snap)
+            s.stop_meter = _meter_wh_as_int(self._effective_meter_wh(snap), s.last_meter_wh)
+            s.pending = reason
+            await self.state_store.save(s)
+        await self.call(call.StopTransaction(transaction_id=s.active_transaction_id,
+                        meter_stop=s.stop_meter, timestamp=s.stop_time, reason=s.pending))
+        s.active_transaction_id = s.pending = s.stop_time = s.stop_meter = None
+        s.transaction_start_meter_wh = s.transaction_start_session_wh = None
+        await self.state_store.save(s)
+
+    async def reconcile(self, snap):
+        s = self.state
+        if (self.config.bridge.read_only or self.goe_client.busy or self.goe_client.blocked
+                or s.active_transaction_id is None):
+            return
+        self.goe_client.busy = True
+        try:
+            if s.stop_time is not None:
+                await self.finish(snap, s.pending)
+            elif s.pending in ("stop_requested", "enable_unconfirmed"):
+                await self.remote_stop()
+            elif str(snap.raw.get("car")) == "1":
+                await self.finish(snap, "EVDisconnected")
+            elif str(snap.raw.get("alw")).lower() in ("false","0"):
+                await self.finish(snap, "Local")
+        finally:
+            self.goe_client.busy = False
 
     def _effective_meter_wh(self, snapshot: ChargerSnapshot) -> float | None:
         meter = snapshot.meter
@@ -214,7 +320,8 @@ class GoeOcppChargePoint(OcppChargePoint):
             DIAG.debug("Register source: transaction start + session delta (%s Wh)", session_delta)
             if meter.session_energy_wh < self.state.transaction_start_session_wh:
                 DIAG.debug("Session counter fell below start counter; existing calculation clamps delta to zero")
-            return self.state.transaction_start_meter_wh + session_delta
+            return max(self.state.transaction_start_meter_wh + session_delta,
+                       self.state.last_meter_wh or 0, meter.energy_wh or 0)
         DIAG.debug("Register source: go-e total energy register")
         return meter.energy_wh
 
@@ -231,7 +338,7 @@ async def run_bridge(config: AppConfig, goe_client: GoeClient, state_store: Stat
             if websocket.subprotocol != "ocpp1.6":
                 raise RuntimeError("Backend did not negotiate ocpp1.6")
             state = await state_store.load()
-            charge_point = GoeOcppChargePoint(config, DiagnosticConnection(websocket), goe_client, state_store, state)
+            charge_point = GoeOcppChargePoint(config, DiagnosticConnection(websocket, getattr(type(state_store), "record", None) and state_store.record), goe_client, state_store, state)
             try:
                 await _wait_session_tasks(
                     asyncio.create_task(charge_point.start(), name="ocpp-receive"),
@@ -243,11 +350,14 @@ async def run_bridge(config: AppConfig, goe_client: GoeClient, state_store: Stat
                 DIAG.debug("WebSocket session ending; close_code=%s latency_seconds=%s",
                            websocket.close_code, websocket.latency)
     finally:
+        if not config.bridge.read_only:
+            goe_client.busy = False
         on_connected(False)
 
 
 async def _run_session(charge_point: GoeOcppChargePoint, on_connected) -> None:
     await charge_point.boot()
+    charge_point.registered = True
     on_connected(True)
     LOGGER.info("OCPP boot completed; starting heartbeat and telemetry")
     await charge_point.send_heartbeat()
@@ -295,7 +405,7 @@ def _connect_websocket(config: AppConfig):
 async def _run_periodic_tasks(charge_point: GoeOcppChargePoint) -> None:
     heartbeat_task = asyncio.create_task(_heartbeat_loop(charge_point), name="heartbeat-loop")
     meter_task = asyncio.create_task(_meter_loop(charge_point), name="meter-loop")
-    await _wait_session_tasks(heartbeat_task, meter_task)
+    await _wait_session_tasks(heartbeat_task, meter_task, asyncio.create_task(charge_point.worker()))
 
 
 async def _heartbeat_loop(charge_point: GoeOcppChargePoint) -> None:
@@ -313,10 +423,14 @@ async def _meter_loop(charge_point: GoeOcppChargePoint) -> None:
         DIAG.debug("Telemetry cycle %s begin", cycle)
         try:
             snapshot = await charge_point.goe_client.get_snapshot()
+            stage = "OCPP transaction reconciliation"
+            await charge_point.reconcile(snapshot)
+            snapshot = await charge_point.goe_client.get_snapshot()
             stage = "OCPP StatusNotification"
             await charge_point.send_status(snapshot)
             stage = "OCPP MeterValues"
-            await charge_point.send_meter_values(snapshot)
+            if charge_point.config.bridge.read_only or not charge_point.goe_client.busy:
+                await charge_point.send_meter_values(snapshot)
             DIAG.debug("Telemetry cycle %s finished elapsed=%.1fms", cycle, elapsed_ms(started))
         except Exception as exc:
             log_failure(LOGGER, f"Telemetry cycle {cycle} failed at {stage} after {elapsed_ms(started):.1f}ms", exc)

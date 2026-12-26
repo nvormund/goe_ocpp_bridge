@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.4.2
+- Load TLS certificates in a separate thread so connecting to the backend no longer blocks the Home Assistant event loop. Certificate and host name checks are unchanged.
+
 ## 0.4.1
 Security and robustness fixes.
 - Withdraw charging permission before closing a transaction, including after the vehicle is unplugged. The next vehicle can no longer charge on a leftover release.

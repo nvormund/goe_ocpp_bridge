@@ -104,7 +104,7 @@ async def main():
                 # The test endpoint is plaintext loopback. Keep the actual WSS
                 # configuration gate and substitute only the socket factory.
                 with patch("custom_components.goe_ocpp_bridge.bridge.ocpp_bridge._connect_websocket",
-                           side_effect=lambda cfg: websockets.connect(url,subprotocols=["ocpp1.6"])):
+                           side_effect=lambda cfg, ssl_context: websockets.connect(url,subprotocols=["ocpp1.6"])):
                     result=await hass.config_entries.flow.async_configure(flow["flow_id"],values)
                     assert result["reason"]=="reconfigure_successful",result
                     await hass.async_block_till_done()

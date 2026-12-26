@@ -1,5 +1,6 @@
 """HA-managed transaction journal and separate bounded diagnostic archive."""
 import asyncio
+import logging
 import time
 from .bridge.archive import Archive
 from dataclasses import asdict
@@ -7,6 +8,9 @@ from datetime import datetime, timezone
 from homeassistant.helpers.storage import Store
 from .const import DOMAIN
 from .bridge.state import BridgeState
+
+LOGGER = logging.getLogger(__name__)
+MAX_BUFFER = 2000
 
 
 class HAStateStore:
@@ -18,6 +22,7 @@ class HAStateStore:
         self.db = Archive(hass.config.path(key + ".sqlite3"))
         self.lock = asyncio.Lock()
         self.buffer = []
+        self.dropped = 0
         self.last_flush = time.monotonic()
         self.state = None
         self.last = None
@@ -33,6 +38,9 @@ class HAStateStore:
         return self.state
 
     def record(self, direction, action, payload, pair=None):
+        if len(self.buffer) >= MAX_BUFFER:
+            self.dropped += 1
+            return
         self.buffer.append(dict(time=datetime.now(timezone.utc).isoformat(), pair=pair,
                                 direction=direction, action=action, data=payload))
 
@@ -54,14 +62,21 @@ class HAStateStore:
             self.last = data
 
     async def flush(self):
+        """Write buffered records. Archive failures never block control or unload."""
         async with self.lock:
-            await self._write()
+            try:
+                await self._write()
+            except Exception as exc:
+                LOGGER.error("OCPP archive could not be written: %s", type(exc).__name__)
 
     async def _write(self):
         rows = list(self.buffer)
         await self.hass.async_add_executor_job(self.db.write, rows)
         del self.buffer[:len(rows)]
         self.last_flush = time.monotonic()
+        if self.dropped:
+            LOGGER.warning("OCPP archive buffer full; dropped %s records", self.dropped)
+            self.dropped = 0
 
     async def remove(self):
         await self._store.async_remove()

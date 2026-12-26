@@ -4,7 +4,6 @@ import asyncio
 import base64
 import logging
 import time
-from datetime import timezone
 from typing import Any
 
 from websockets.asyncio.client import connect
@@ -18,6 +17,7 @@ from .diagnostics import DiagnosticConnection, elapsed_ms, endpoint_summary, log
 from .goe_client import GoeClient
 from .models import ChargerSnapshot
 from .state import BridgeState, StateStore
+from .transaction import charging_enabled, disconnected, effective_meter_wh, freeze_stop, timestamp
 
 LOGGER = logging.getLogger(__name__)
 # Detached loggers suppress raw frames and Authorization headers for this bridge only.
@@ -184,11 +184,10 @@ class GoeOcppChargePoint(OcppChargePoint):
             LOGGER.warning("No meter values available in go-e snapshot; skipping MeterValues")
             return
 
-        timestamp = meter.timestamp.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
         await self.call(
             call.MeterValues(
                 connector_id=self.config.ocpp.connector_id,
-                meter_value=[{"timestamp": timestamp, "sampledValue": sampled_values}],
+                meter_value=[{"timestamp": timestamp(snapshot), "sampledValue": sampled_values}],
                 transaction_id=self.state.active_transaction_id,
             )
         )
@@ -247,7 +246,7 @@ class GoeOcppChargePoint(OcppChargePoint):
         await self.state_store.save(s)
         response = await self.call(call.StartTransaction(
             connector_id=self.config.ocpp.connector_id, id_tag=tag,
-            meter_start=round(snap.meter.energy_wh), timestamp=_timestamp(snap)))
+            meter_start=round(snap.meter.energy_wh), timestamp=timestamp(snap)))
         s.active_transaction_id = response.transaction_id
         s.transaction_start_meter_wh = s.last_meter_wh = snap.meter.energy_wh
         s.transaction_start_session_wh = snap.meter.session_energy_wh
@@ -271,19 +270,31 @@ class GoeOcppChargePoint(OcppChargePoint):
         s.pending = None
         await self.state_store.save(s)
 
+    async def disable(self):
+        """Withdraw charging permission. On failure the persisted stop is retried
+        by the charger polling loop, which does not depend on the backend."""
+        try:
+            snap = await self.goe_client.get_snapshot()
+            if charging_enabled(snap):
+                snap = await self.goe_client.control(False)
+            return snap
+        except Exception as exc:
+            log_failure(LOGGER, "Charger could not be disabled; retrying", exc)
+            return None
+
     async def remote_stop(self):
-        snap = await self.goe_client.get_snapshot()
-        if str(snap.raw.get("car")) != "1" and str(snap.raw.get("alw")).lower() not in ("0","false"):
-            snap = await self.goe_client.control(False)
-        await self.finish(snap, "Remote")
+        snap = await self.disable()
+        if snap is not None:
+            await self.finish(snap, "Remote")
 
     async def finish(self, snap, reason):
         s = self.state
-        if s.stop_time is None:
-            s.stop_time = _timestamp(snap)
-            s.stop_meter = _meter_wh_as_int(self._effective_meter_wh(snap), s.last_meter_wh)
-            s.pending = reason
+        if freeze_stop(s, snap, reason):
             await self.state_store.save(s)
+        # Keep the transaction open until the charger is confirmed off.
+        # Otherwise the next vehicle could charge without authorization.
+        if charging_enabled(snap) and await self.disable() is None:
+            return
         await self.call(call.StopTransaction(transaction_id=s.active_transaction_id,
                         meter_stop=s.stop_meter, timestamp=s.stop_time, reason=s.pending))
         s.active_transaction_id = s.pending = s.stop_time = s.stop_meter = None
@@ -301,7 +312,7 @@ class GoeOcppChargePoint(OcppChargePoint):
                 await self.finish(snap, s.pending)
             elif s.pending in ("stop_requested", "enable_unconfirmed"):
                 await self.remote_stop()
-            elif str(snap.raw.get("car")) == "1":
+            elif disconnected(snap):
                 await self.finish(snap, "EVDisconnected")
             elif str(snap.raw.get("alw")).lower() in ("false","0"):
                 await self.finish(snap, "Local")
@@ -309,21 +320,7 @@ class GoeOcppChargePoint(OcppChargePoint):
             self.goe_client.busy = False
 
     def _effective_meter_wh(self, snapshot: ChargerSnapshot) -> float | None:
-        meter = snapshot.meter
-        if (
-            self.state.active_transaction_id is not None
-            and self.state.transaction_start_meter_wh is not None
-            and self.state.transaction_start_session_wh is not None
-            and meter.session_energy_wh is not None
-        ):
-            session_delta = max(0.0, meter.session_energy_wh - self.state.transaction_start_session_wh)
-            DIAG.debug("Register source: transaction start + session delta (%s Wh)", session_delta)
-            if meter.session_energy_wh < self.state.transaction_start_session_wh:
-                DIAG.debug("Session counter fell below start counter; existing calculation clamps delta to zero")
-            return max(self.state.transaction_start_meter_wh + session_delta,
-                       self.state.last_meter_wh or 0)
-        DIAG.debug("Register source: go-e total energy register")
-        return meter.energy_wh
+        return effective_meter_wh(self.state, snapshot)
 
 
 async def run_bridge(config: AppConfig, goe_client: GoeClient, state_store: StateStore, on_connected=lambda value: None) -> None:
@@ -388,8 +385,15 @@ def safe_close_reason(reason: str | None) -> str:
     return "<redacted>"
 
 
+class _DirectConnect(connect):
+    """Refuse redirects: websockets would forward Basic auth to the new host."""
+
+    def process_redirect(self, exc: Exception) -> Exception:
+        return exc
+
+
 def _connect_websocket(config: AppConfig):
-    return connect(
+    return _DirectConnect(
         config.ocpp.backend_url,
         subprotocols=["ocpp1.6"],
         additional_headers=_auth_headers(config) or None,
@@ -446,17 +450,6 @@ def _auth_headers(config: AppConfig) -> dict[str, str]:
         return {}
     token = base64.b64encode(f"{user}:{password}".encode("utf-8")).decode("ascii")
     return {"Authorization": f"Basic {token}"}
-
-
-def _timestamp(snapshot: ChargerSnapshot) -> str:
-    return snapshot.meter.timestamp.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
-
-
-def _meter_wh_as_int(*values: float | None) -> int:
-    for value in values:
-        if value is not None:
-            return int(round(value))
-    return 0
 
 
 def _enum_value(value: Any) -> Any:

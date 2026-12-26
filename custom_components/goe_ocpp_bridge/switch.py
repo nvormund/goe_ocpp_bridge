@@ -1,7 +1,7 @@
 """Per-entry test mode. Changes restart only this bridge."""
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.const import EntityCategory
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, Unauthorized
 from .entity import BridgeEntity
 
 
@@ -27,7 +27,17 @@ class TestSwitch(BridgeEntity, SwitchEntity):
     async def async_turn_off(self, **kwargs):
         await self.change(False)
 
+    async def _require_admin(self):
+        """Match the reconfigure flow: users who are not admins cannot go live."""
+        context = self._context
+        if context is None or context.user_id is None:
+            return  # Automations and internal calls carry no user.
+        user = await self.hass.auth.async_get_user(context.user_id)
+        if user is None or not user.is_admin:
+            raise Unauthorized(context=context, entity_id=self.entity_id)
+
     async def change(self, test):
+        await self._require_admin()
         entry = self.entry
         bridge = entry.runtime_data.bridge
         state = bridge.store.state

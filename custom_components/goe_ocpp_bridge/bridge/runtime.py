@@ -6,6 +6,8 @@ from .models import ChargerSnapshot
 from .probe import probe
 from .ocpp_bridge import run_bridge
 from .diagnostics import log_failure
+from .state import BridgeState
+from .transaction import disconnected, freeze_stop, must_disable
 
 LOGGER = logging.getLogger(__name__)
 
@@ -47,6 +49,7 @@ class BridgeRuntime:
                         version = self.snapshot.api_version
                         snap = await client.get_snapshot()
                     self._set(charger=snap, api_version=version)
+                    await self._enforce_stop(snap)
             except asyncio.CancelledError:
                 raise
             except Exception:
@@ -55,6 +58,23 @@ class BridgeRuntime:
                 self._set(charger=None)
                 client = None
             await asyncio.sleep(self.config.bridge.meter_interval_seconds)
+
+    async def _enforce_stop(self, snap):
+        """End charging without waiting for the backend. The caller holds the lock."""
+        state = getattr(self.store, "state", None)
+        if (self.config.bridge.read_only or not isinstance(state, BridgeState)
+                or state.active_transaction_id is None
+                or (self.busy and state.pending == "enable_unconfirmed")):
+            return
+        try:
+            # Fix the record before another vehicle can add energy to it.
+            if disconnected(snap) and freeze_stop(
+                    state, snap, "Remote" if state.pending else "EVDisconnected"):
+                await self.store.save(state)
+            if must_disable(state, snap):
+                await self._control(False)
+        except Exception as exc:
+            log_failure(LOGGER, "Charger could not be disabled; retrying", exc)
 
     async def _ocpp(self):
         while True:
@@ -83,21 +103,24 @@ class BridgeRuntime:
         if self.config.bridge.read_only:
             raise PermissionError("Test mode")
         async with self.lock:
-            from dataclasses import replace
-            version = self.snapshot.api_version
-            if version is None:
-                raise ConnectionError("No API selected")
-            _, client, snap = await probe(replace(self.config.goe, api_version=version), self.session)
-            if start and not can_start(snap):
-                raise ValueError("Wallbox no longer ready")
-            await (client.start_charging() if start else client.stop_charging())
-            for _ in range(4):
-                snap = await client.get_snapshot()
-                self._set(charger=snap)
-                if str(snap.raw.get("alw")).lower() in (("true","1") if start else ("false","0")):
-                    return snap
-                await asyncio.sleep(.5)
-            raise ConnectionError("Wallbox did not confirm command")
+            return await self._control(start)
+
+    async def _control(self, start):
+        from dataclasses import replace
+        version = self.snapshot.api_version
+        if version is None:
+            raise ConnectionError("No API selected")
+        _, client, snap = await probe(replace(self.config.goe, api_version=version), self.session)
+        if start and not can_start(snap):
+            raise ValueError("Wallbox no longer ready")
+        await (client.start_charging() if start else client.stop_charging())
+        for _ in range(4):
+            snap = await client.get_snapshot()
+            self._set(charger=snap)
+            if str(snap.raw.get("alw")).lower() in (("true","1") if start else ("false","0")):
+                return snap
+            await asyncio.sleep(.5)
+        raise ConnectionError("Wallbox did not confirm command")
 
 
 def can_start(snap):

@@ -116,6 +116,34 @@ async def main():
                         assert entry.runtime_data.bridge.config.bridge.allow_remote_start is not expected
                         assert hass.states.get(switch).state==("on" if expected else "off")
                     print("PASS: archive, reconfigure and test/live/test switch")
+                    from homeassistant.core import Context
+                    from homeassistant.exceptions import Unauthorized
+                    # The first user becomes the owner, so create one before the plain user.
+                    admin = await hass.auth.async_create_user("Admin",group_ids=["system-admin"])
+                    user = await hass.auth.async_create_user("User",group_ids=["system-users"])
+                    try:
+                        await hass.services.async_call("switch","turn_off",{"entity_id":switch},
+                            blocking=True,context=Context(user_id=user.id))
+                    except Unauthorized:
+                        pass
+                    else:
+                        raise AssertionError("Non-admin changed test mode")
+                    assert entry.runtime_data.bridge.config.bridge.read_only
+                    # Malformed frames, archive errors and a full buffer must not block a reload.
+                    store = entry.runtime_data.bridge.store
+                    store.buffer.append({"action":"Heartbeat","data":[]})
+                    for _ in range(3000):
+                        store.record("RX","Heartbeat",{})
+                    assert len(store.buffer) == 2000 and store.dropped
+                    with patch.object(store.db,"write",side_effect=OSError("disk full")):
+                        await hass.services.async_call("switch","turn_off",{"entity_id":switch},
+                            blocking=True,context=Context(user_id=admin.id))
+                        await hass.async_block_till_done()
+                    assert entry.state==ConfigEntryState.LOADED,entry.state
+                    assert not entry.runtime_data.bridge.config.bridge.read_only
+                    await hass.services.async_call("switch","turn_on",{"entity_id":switch},blocking=True)
+                    await hass.async_block_till_done()
+                    print("PASS: admin-only switch and reload despite archive failure")
                 task=entry.runtime_data.task
                 assert await hass.config_entries.async_unload(entry.entry_id)
                 assert task.done()

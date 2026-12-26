@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import logging
+import ssl
 import time
 from typing import Any
 
@@ -328,7 +329,7 @@ async def run_bridge(config: AppConfig, goe_client: GoeClient, state_store: Stat
     try:
         LOGGER.info("Connecting to OCPP backend: %s", endpoint_summary(config.ocpp.backend_url, config.ocpp.charge_point_id))
         DIAG.debug("WebSocket handshake requested subprotocol=ocpp1.6 basic_auth=%s", bool(config.ocpp.basic_auth_user))
-        async with _connect_websocket(config) as websocket:
+        async with _connect_websocket(config, await _ssl_context(config)) as websocket:
             LOGGER.info("WebSocket connected; negotiated OCPP subprotocol=%s elapsed=%.1fms",
                         "ocpp1.6" if websocket.subprotocol == "ocpp1.6" else "<none/unexpected>",
                         elapsed_ms(started))
@@ -392,9 +393,17 @@ class _DirectConnect(connect):
         return exc
 
 
-def _connect_websocket(config: AppConfig):
+async def _ssl_context(config: AppConfig) -> ssl.SSLContext | None:
+    """Load the trusted certificates in a thread, because it blocks on disk access."""
+    if not config.ocpp.backend_url.lower().startswith("wss://"):
+        return None
+    return await asyncio.to_thread(ssl.create_default_context)
+
+
+def _connect_websocket(config: AppConfig, ssl_context: ssl.SSLContext | None = None):
     return _DirectConnect(
         config.ocpp.backend_url,
+        ssl=ssl_context,
         subprotocols=["ocpp1.6"],
         additional_headers=_auth_headers(config) or None,
         ping_interval=config.bridge.websocket_ping_interval_seconds,

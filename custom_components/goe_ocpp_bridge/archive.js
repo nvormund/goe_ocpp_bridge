@@ -148,7 +148,8 @@ class ArchivePanel extends HTMLElement{
       const d=document.createElement("details"),s=document.createElement("summary");
       d.dataset.id=r.id;d.open=open.has(String(r.id));s.className="row";
       const rx=r.direction==="RX",data=r.data;
-      const reading=data.meterValue?.[0]?.sampledValue?.map(m=>m.value+" "+m.unit).join(" · ");
+      const samples=data.meterValue?.[0]?.sampledValue;
+      const reading=Array.isArray(samples)?samples.map(m=>m?.value+" "+m?.unit).join(" · "):"";
       const detail=data.status||data.idTagInfo?.status||reading||
         (data.meterStart!=null?data.meterStart+" Wh":data.meterStop!=null?data.meterStop+" Wh":data.reason||"JSON");
       s.append(cell("time",stamp(r.time)),cell("span",rx?"↓ Empfang":"↑ Versand",rx?"dir rx":"dir"),

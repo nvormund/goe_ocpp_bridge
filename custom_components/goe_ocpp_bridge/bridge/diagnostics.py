@@ -9,6 +9,7 @@ import hashlib
 from uuid import uuid4
 import json
 import logging
+import math
 import re
 import time
 import traceback
@@ -60,6 +61,9 @@ _ERROR_CODES = {
     "PropertyConstraintViolation", "OccurenceConstraintViolation",
     "OccurrenceConstraintViolation", "TypeConstraintViolation", "GenericError",
 }
+
+MAX_RECORD_CHARS = 16_384
+MAX_WARNINGS_PER_MINUTE = 20
 
 
 def elapsed_ms(start: float) -> float:
@@ -131,7 +135,10 @@ def log_failure(logger: logging.Logger, label: str, exc: BaseException, *, level
 
 
 def _numeric(value: Any) -> Any:
-    if value is None or isinstance(value, (int, float)):
+    if value is None or (isinstance(value, float) and math.isfinite(value)):
+        return value
+    # Home Assistant's JSON encoder only supports 64-bit integers.
+    if isinstance(value, int) and -(2**63) <= value < 2**63:
         return value
     if isinstance(value, str) and len(value) <= 40 and _NUMBER.fullmatch(value):
         return value
@@ -186,6 +193,16 @@ def _safe_payload(data: Any, depth: int = 0) -> Any:
     return result
 
 
+def _record_payload(data: Any) -> dict:
+    """Archive records always hold an object of bounded size."""
+    if not isinstance(data, dict):
+        return {"_invalid_payload": type(data).__name__}
+    payload = _safe_payload(data)
+    if len(json.dumps(payload)) > MAX_RECORD_CHARS:
+        return {"_payload_omitted": "too large"}
+    return payload
+
+
 def _message_id(value: str) -> str:
     # Keep normal UUIDs for correlation with backend logs; hash external IDs
     # because they can contain arbitrary strings.
@@ -198,7 +215,20 @@ class DiagnosticConnection:
     def __init__(self, connection: Any, record=None):
         self.record = record
         self.connection = connection
+        self.warnings = 0
+        self.warning_window = time.monotonic()
         self.pending: OrderedDict[tuple[str, str], tuple[str, float, str]] = OrderedDict()
+
+    def _warn(self, message: str, *args: Any) -> None:
+        """Keep a misbehaving backend from flooding the Home Assistant log."""
+        now = time.monotonic()
+        if now - self.warning_window >= 60:
+            self.warnings, self.warning_window = 0, now
+        self.warnings += 1
+        if self.warnings <= MAX_WARNINGS_PER_MINUTE:
+            LOGGER.warning(message, *args)
+        elif self.warnings == MAX_WARNINGS_PER_MINUTE + 1:
+            LOGGER.warning("Further OCPP frame warnings suppressed for up to a minute")
 
     async def send(self, message: Any) -> None:
         self._observe("TX", message)
@@ -221,7 +251,7 @@ class DiagnosticConnection:
                 pair = uuid4().hex
                 self.pending[(direction, raw_id)] = (action, time.monotonic(), pair)
                 if self.record:
-                    self.record(direction, action, _safe_payload(frame[3]), pair)
+                    self.record(direction, action, _record_payload(frame[3]), pair)
                 # Bounded even when calls time out or invalid requests arrive.
                 while len(self.pending) > 256:
                     self.pending.popitem(last=False)
@@ -232,17 +262,17 @@ class DiagnosticConnection:
                 pending = self.pending.pop((origin, raw_id), None)
                 action, latency = (pending[0], f"{elapsed_ms(pending[1]):.1f}ms") if pending else ("<unmatched>", "unknown")
                 if self.record:
-                    self.record(direction, action + (" result" if kind == 3 else " error"), _safe_payload(frame[2]) if kind == 3 else {}, pending[2] if pending else None)
+                    self.record(direction, action + (" result" if kind == 3 else " error"), _record_payload(frame[2]) if kind == 3 else {}, pending[2] if pending else None)
                 if pending is None:
-                    LOGGER.warning("OCPP %s response with unmatched id=%s", direction, identifier)
+                    self._warn("OCPP %s response with unmatched id=%s", direction, identifier)
                 if kind == 4:
                     code = frame[2] if isinstance(frame[2], str) and frame[2] in _ERROR_CODES else "<unknown>"
-                    LOGGER.warning("OCPP %s CALLERROR id=%s action=%s elapsed=%s code=%s (description/details omitted)", direction, identifier, action, latency, code)
+                    self._warn("OCPP %s CALLERROR id=%s action=%s elapsed=%s code=%s (description/details omitted)", direction, identifier, action, latency, code)
                 elif LOGGER.isEnabledFor(logging.DEBUG):
                     LOGGER.debug("OCPP %s CALLRESULT id=%s action=%s elapsed=%s payload=%s", direction, identifier, action, latency, _safe_payload(frame[2]))
             else:
                 raise ValueError("invalid frame type or length")
         except Exception as exc:
             # Diagnostics must not block or replace the original wire message.
-            LOGGER.warning("OCPP %s frame could not be summarized: %s (raw frame omitted)", direction, type(exc).__name__)
+            self._warn("OCPP %s frame could not be summarized: %s (raw frame omitted)", direction, type(exc).__name__)
 

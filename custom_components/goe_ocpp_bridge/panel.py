@@ -5,7 +5,7 @@ from homeassistant.components.http import StaticPathConfig
 from .const import DOMAIN
 
 PATH = "goe-ocpp-archive"
-URL = "/goe_ocpp_bridge/archive-0.4.0.js"
+URL = "/goe_ocpp_bridge/archive-0.4.1.js"
 
 
 async def setup_panel(hass):

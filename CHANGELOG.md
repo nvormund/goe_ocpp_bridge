@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.1
+Security and robustness fixes.
+- Withdraw charging permission before closing a transaction, including after the vehicle is unplugged. The next vehicle can no longer charge on a leftover release.
+- Retry a failed stop from the charger polling loop, even while the OCPP backend is offline.
+- Refuse WebSocket redirects so Basic auth credentials are never sent to another host.
+- Only administrators can switch test mode. Automations are unaffected.
+- Malformed OCPP frames and oversized numbers no longer block the archive, reload or test mode switch.
+- Limit archive size, record size, write buffer and frame warnings.
+- Pin GitHub Actions to commit SHAs and restrict the test workflow token.
+
 ## 0.4.0
 - Admin-only OCPP-Archiv panel with live message log, JSON details, transaction and time filters, charts and complete filtered CSV/JSON downloads.
 - Add read-only overview and entry selection to get_archive. No database or charging changes.

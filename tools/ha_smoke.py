@@ -144,6 +144,53 @@ async def main():
                     await hass.services.async_call("switch","turn_on",{"entity_id":switch},blocking=True)
                     await hass.async_block_till_done()
                     print("PASS: admin-only switch and reload despite archive failure")
+                attempts=[]
+                def reject(conn,request):
+                    attempts.append(request.headers.get("Authorization"))
+                    return conn.respond(401,"")
+                async with websockets.serve(backend,"127.0.0.1",0,process_request=reject) as locked:
+                    from custom_components.goe_ocpp_bridge.bridge.ocpp_bridge import _auth_headers
+                    target=[f"ws://127.0.0.1:{locked.sockets[0].getsockname()[1]}/"]
+                    def reauth_flows():
+                        return [f for f in hass.config_entries.flow.async_progress() if f["context"]["source"]=="reauth"]
+                    async def wait_for_reauth(count):
+                        async with asyncio.timeout(10):
+                            while len(attempts)<count or not reauth_flows():
+                                await asyncio.sleep(.05)
+                    with patch("custom_components.goe_ocpp_bridge.bridge.ocpp_bridge._connect_websocket",
+                               side_effect=lambda cfg, ssl_context: websockets.connect(target[0],subprotocols=["ocpp1.6"],
+                                                                                       additional_headers=_auth_headers(cfg))):
+                        # Reauthentication must work in live mode with an open transaction.
+                        await hass.services.async_call("switch","turn_off",{"entity_id":switch},blocking=True)
+                        await hass.async_block_till_done()
+                        await wait_for_reauth(1)
+                        state=entry.runtime_data.bridge.store.state
+                        state.active_transaction_id=7
+                        await entry.runtime_data.bridge.store.save(state)
+                        assert not entry.runtime_data.task.done()
+                        assert entry.runtime_data.coordinator.data.charger
+                        flow,=reauth_flows()
+                        # A new user needs a password.
+                        result=await hass.config_entries.flow.async_configure(flow["flow_id"],{"basic_auth_user":"u"})
+                        assert result["errors"]=={"base":"invalid_config"},result
+                        # Credentials that are still wrong prompt again.
+                        result=await hass.config_entries.flow.async_configure(flow["flow_id"],
+                            {"basic_auth_user":"u","basic_auth_password":"wrong"})
+                        assert result["reason"]=="reauth_successful",result
+                        await wait_for_reauth(2)
+                        assert len(attempts)==2 and attempts[0] is None and attempts[1]
+                        target[0]=url
+                        flow,=reauth_flows()
+                        result=await hass.config_entries.flow.async_configure(flow["flow_id"],
+                            {"basic_auth_user":"u","basic_auth_password":"right"})
+                        assert result["reason"]=="reauth_successful",result
+                        async with asyncio.timeout(10):
+                            while not (entry.state==ConfigEntryState.LOADED and entry.runtime_data.coordinator.data.connected):
+                                await asyncio.sleep(.05)
+                        assert not reauth_flows()
+                        assert entry.data["basic_auth_password"]=="right"
+                        assert not entry.runtime_data.bridge.config.bridge.read_only
+                print("PASS: reauthentication after HTTP 401 in live mode with open transaction")
                 task=entry.runtime_data.task
                 assert await hass.config_entries.async_unload(entry.entry_id)
                 assert task.done()

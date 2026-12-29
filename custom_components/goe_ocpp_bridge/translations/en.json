@@ -41,6 +41,14 @@
           "allow_remote_stop": "Allow remote stop in live mode",
           "confirmed_closed": "Unconfirmed start – I verified the transaction is closed or absent in the backend. Clear lock."
         }
+      },
+      "reauth_confirm": {
+        "title": "Update OCPP credentials",
+        "description": "The OCPP backend rejected the credentials for {charge_point_id}. The bridge reconnects only after you save. Leave the password blank to retry it with the same user. Test mode and any open transaction are kept. Credentials require wss://. Use Reconfigure to change the URL.",
+        "data": {
+          "basic_auth_user": "Basic auth user",
+          "basic_auth_password": "Basic auth password"
+        }
       }
     },
     "error": {
@@ -50,7 +58,8 @@
     "abort": {
       "already_configured": "Already configured",
       "busy": "Bridge not ready or transaction pending",
-      "reconfigure_successful": "Saved in test mode."
+      "reconfigure_successful": "Saved in test mode.",
+      "reauth_successful": "Credentials saved. Reconnecting."
     }
   },
   "entity": {

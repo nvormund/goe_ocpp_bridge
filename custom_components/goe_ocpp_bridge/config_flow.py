@@ -72,6 +72,35 @@ class GoeOcppConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     return self.async_create_entry(title="go-e OCPP Bridge (" + values["charge_point_id"] + ")",data=values)
         return self.async_show_form(step_id="user",data_schema=schema(values),errors=errors)
 
+    async def async_step_reauth(self, entry_data):
+        """The backend rejected the stored credentials."""
+        return await self.async_step_reauth_confirm()
+
+    async def async_step_reauth_confirm(self, user_input=None):
+        # Only the credentials change, so test mode and an open transaction are kept.
+        entry = self._get_reauth_entry()
+        old_user = entry.data.get("basic_auth_user", "")
+        errors = {}
+        user = old_user
+        if user_input is not None:
+            user = user_input.get("basic_auth_user", "")
+            password = user_input.get("basic_auth_password", "") if user else ""
+            try:
+                if user and not password:
+                    if user != old_user:
+                        raise ValueError("Reenter password for new user")
+                    password = entry.data.get("basic_auth_password", "")
+                validate_urls(entry.data["host"], entry.data["backend_url"], user, password)
+            except ValueError:
+                errors["base"] = "invalid_config"
+            else:
+                return self.async_update_reload_and_abort(entry, data_updates={
+                    "basic_auth_user": user, "basic_auth_password": password})
+        return self.async_show_form(step_id="reauth_confirm", data_schema=vol.Schema({
+            vol.Optional("basic_auth_user", description={"suggested_value": user}): str,
+            vol.Optional("basic_auth_password"): TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD)),
+        }), description_placeholders={"charge_point_id": entry.data["charge_point_id"]}, errors=errors)
+
     async def async_step_reconfigure(self, user_input=None):
         entry = self._get_reconfigure_entry()
         runtime = getattr(entry, "runtime_data", None)

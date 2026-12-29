@@ -41,6 +41,14 @@
           "allow_remote_stop": "Fernstopp im Livebetrieb erlauben",
           "confirmed_closed": "Unbestätigter Start – ich habe im Backend geprüft, dass keine Transaktion mehr offen ist. Sperre aufheben."
         }
+      },
+      "reauth_confirm": {
+        "title": "OCPP-Zugangsdaten erneuern",
+        "description": "Das OCPP-Backend hat die Zugangsdaten für {charge_point_id} abgelehnt. Die Bridge verbindet sich erst nach dem Speichern wieder. Passwort leer lassen, um es bei gleichem Benutzernamen erneut zu versuchen. Testmodus und offene Transaktion bleiben unverändert. Zugangsdaten erfordern wss://. Die URL lässt sich unter „Neu konfigurieren“ ändern.",
+        "data": {
+          "basic_auth_user": "Basic-Auth-Benutzername",
+          "basic_auth_password": "Basic-Auth-Passwort"
+        }
       }
     },
     "error": {
@@ -50,7 +58,8 @@
     "abort": {
       "already_configured": "Bereits eingerichtet",
       "busy": "Bridge nicht bereit oder Transaktion offen",
-      "reconfigure_successful": "Gespeichert. Testmodus aktiv."
+      "reconfigure_successful": "Gespeichert. Testmodus aktiv.",
+      "reauth_successful": "Zugangsdaten gespeichert. Verbindung wird neu aufgebaut."
     }
   },
   "entity": {

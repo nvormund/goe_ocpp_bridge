@@ -48,7 +48,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     )
     coordinator = DataUpdateCoordinator(hass, LOGGER, name=DOMAIN, config_entry=entry)
     coordinator.async_set_updated_data(RuntimeSnapshot())
-    runtime = BridgeRuntime(config, async_get_clientsession(hass), HAStateStore(hass,entry.entry_id), coordinator.async_set_updated_data)
+    runtime = BridgeRuntime(config, async_get_clientsession(hass), HAStateStore(hass,entry.entry_id), coordinator.async_set_updated_data,
+                            on_auth_failed=lambda: entry.async_start_reauth(hass))
     await runtime.store.load()
     async def shutdown(event):
         task = entry.runtime_data.task

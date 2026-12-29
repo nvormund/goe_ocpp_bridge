@@ -1,7 +1,9 @@
 """Host-independent task manager with independent HTTP polling."""
 import asyncio
 import logging
+import time
 from dataclasses import dataclass
+from websockets.exceptions import InvalidStatus
 from .models import ChargerSnapshot
 from .probe import probe
 from .ocpp_bridge import run_bridge
@@ -10,6 +12,8 @@ from .state import BridgeState
 from .transaction import disconnected, freeze_stop, must_disable
 
 LOGGER = logging.getLogger(__name__)
+# A session must stay registered this long before the reconnect delay starts over.
+STABLE_SESSION_SECONDS = 60
 
 @dataclass(frozen=True)
 class RuntimeSnapshot:
@@ -18,11 +22,12 @@ class RuntimeSnapshot:
     connected: bool = False
 
 class BridgeRuntime:
-    def __init__(self, config, session, store, publish):
+    def __init__(self, config, session, store, publish, on_auth_failed=lambda: None):
         self.config = config
         self.session = session
         self.store = store
         self.publish = publish
+        self.on_auth_failed = on_auth_failed
         self.snapshot = RuntimeSnapshot()
         self.lock = asyncio.Lock()
         self.blocked = False
@@ -77,15 +82,36 @@ class BridgeRuntime:
             log_failure(LOGGER, "Charger could not be disabled; retrying", exc)
 
     async def _ocpp(self):
+        """Keep the backend session alive until the backend rejects the credentials."""
+        options = self.config.bridge
+        delay = options.reconnect_interval_seconds
+        connected_at = None
+
+        def on_connected(connected):
+            nonlocal connected_at
+            if connected:
+                connected_at = time.monotonic()
+            self._set(connected=connected)
+
         while True:
+            connected_at = None
             try:
-                await run_bridge(self.config, self, self.store,
-                                 lambda connected: self._set(connected=connected))
+                await run_bridge(self.config, self, self.store, on_connected)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
+                if isinstance(exc, InvalidStatus) and exc.response.status_code in (401, 403):
+                    # Retrying could lock out the charge point. New credentials reload
+                    # the entry. Charger polling and its local stop logic keep running.
+                    LOGGER.warning("OCPP backend rejected the credentials (HTTP %s); "
+                                   "not retrying until they are updated", exc.response.status_code)
+                    self.on_auth_failed()
+                    return
                 log_failure(LOGGER, "OCPP session ended; retrying", exc, level=logging.WARNING)
-            await asyncio.sleep(self.config.bridge.reconnect_interval_seconds)
+            if connected_at is not None and time.monotonic() - connected_at >= STABLE_SESSION_SECONDS:
+                delay = options.reconnect_interval_seconds
+            await asyncio.sleep(delay)
+            delay = min(delay * 2, max(options.reconnect_interval_seconds, options.reconnect_max_interval_seconds))
 
     async def run(self):
         # Both child tasks are joined on failure, reload or shutdown.

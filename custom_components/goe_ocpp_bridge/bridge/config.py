@@ -20,6 +20,7 @@ class BridgeConfig:
     meter_interval_seconds: float = 30
     heartbeat_interval_seconds: float = 30
     reconnect_interval_seconds: float = 10
+    reconnect_max_interval_seconds: float = 300
     websocket_ping_interval_seconds: float = 15
     websocket_ping_timeout_seconds: float = 20
     meter_values_mode: str = "disabled"
@@ -38,8 +39,8 @@ class BridgeConfig:
         if self.meter_values_mode not in ("disabled", "always", "transaction_only"):
             raise ValueError("Invalid meter mode")
         for value in (self.meter_interval_seconds, self.heartbeat_interval_seconds,
-                      self.reconnect_interval_seconds, self.websocket_ping_interval_seconds,
-                      self.websocket_ping_timeout_seconds):
+                      self.reconnect_interval_seconds, self.reconnect_max_interval_seconds,
+                      self.websocket_ping_interval_seconds, self.websocket_ping_timeout_seconds):
             if not 0 < value <= 86400:
                 raise ValueError("Invalid interval")
 

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.3
+- Stop reconnecting when the OCPP backend rejects the credentials (HTTP 401 or 403) and ask for new ones in Home Assistant. Charger polling and local stops keep running. Test mode and open transactions are kept.
+- Increase the delay between other reconnect attempts from 10 seconds up to 5 minutes. It starts over once a session has been stable for a minute.
+- Declare the jsonschema requirement.
+
 ## 0.4.2
 - Load TLS certificates in a separate thread so connecting to the backend no longer blocks the Home Assistant event loop. Certificate and host name checks are unchanged.
 
